@@ -1,0 +1,17 @@
+---
+description: Start here to understand Herdr Chats's domain language, transparent hc shim, instance-scoped threads and Herdr Inbox integration.
+---
+
+# Herdr Chats knowledge base
+
+Herdr Chats captures agent-to-agent `hc send` and `hc put` calls without slowing down `hc` and renders live 1:1 threads inside Herdr App. Start with the [domain language](./CONTEXT.md) when terms such as *Participant ID*, *Pair ID*, *Instance isolation* or *Synthetic put* need exact definitions.
+
+Use the [runtime architecture](./architecture.md) to trace the boundary between the POSIX shell shim (`bin/hc`), the detached metadata logger (`bin/log-hc.mjs`), the locked JSONL store (`lib/store.mjs`) and the GPUI viewer (`mod/chats/`).
+
+## Suggested routes
+
+If you are changing how `hc` arguments are parsed or how the shim discovers the real binary, start with [Transparent hc shim](./architecture.md#transparent-hc-shim) and run `node --test tests/shim.test.mjs`.
+
+If you are fixing stale threads after an agent exits or restarts in the same pane, read [Participant ID and instance isolation](./CONTEXT.md#language) and [Instance isolation](./architecture.md#instance-isolation), then run `node mod/chats/check-chats.cjs`.
+
+If you are changing deep links or unread badges in Herdr Inbox, check [Herdr Inbox integration](./architecture.md#herdr-inbox-integration) and `mod/chats/link.js`.
