@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+import { execFile } from "node:child_process";
+import path from "node:path";
+import { appendEvent, defaultStoreDir, describeAttachment, parseHcArgs } from "../lib/store.mjs";
+
+const realHc = process.argv[2];
+const hcArgs = process.argv.slice(3);
+
+const parsed = parseHcArgs(hcArgs);
+if (!parsed) process.exit(0);
+
+function detectProgram(info) {
+  if (!info || typeof info !== "object") return null;
+  const raw =
+    info.status?.app ||
+    (info.labels?.["pi.session.file"] && "pi") ||
+    info.foreground?.name ||
+    (Array.isArray(info.argv) && info.argv[0] ? path.basename(String(info.argv[0])) : null);
+  if (!raw) return null;
+  const lower = String(raw).toLowerCase();
+  if (lower.includes("claude")) return "claude";
+  if (lower.includes("codex")) return "codex";
+  if (lower.includes("antigravity") || lower === "agy") return "agy";
+  if (lower.includes("cursor")) return "cursor";
+  if (lower.includes("opencode")) return "opencode";
+  if (lower === "pi") return "pi";
+  return lower;
+}
+
+function cleanDisplayName(info, fallback) {
+  if (!info || typeof info !== "object") return fallback;
+  const where = typeof info.labels?.where === "string" ? info.labels.where.trim() : "";
+  if (where) {
+    const parts = where.split(" / ").map((s) => s.trim()).filter(Boolean);
+    const tail = parts[parts.length - 1];
+    if (tail) return tail;
+  }
+  if (typeof info.name === "string" && info.name.trim()) return info.name.trim();
+  if (typeof info.title === "string" && info.title.trim()) return info.title.trim();
+  return info.address || fallback;
+}
+
+function extractSessionId(info) {
+  const labels = info?.labels;
+  if (!labels || typeof labels !== "object") return null;
+  for (const k of ["pi.session.file", "pi.session", "agy.session", "antigravity.session", "claude.session", "codex.session"]) {
+    if (typeof labels[k] === "string" && labels[k].trim()) return labels[k].trim();
+  }
+  return null;
+}
+
+function extractAgentPid(info) {
+  const fg = Number(info?.foreground?.pid);
+  const shellPid = Number(info?.pid);
+  if (Number.isInteger(fg) && fg > 0 && fg !== shellPid) return fg;
+  return null;
+}
+
+function queryTerminal(ref) {
+  if (!ref || !realHc) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    execFile(
+      realHc,
+      ["get", "--json", ref],
+      { encoding: "utf8", timeout: 1500, env: { ...process.env, HERDR_CHATS_DISABLE: "1" } },
+      (err, stdout) => {
+        if (err || !stdout) return resolve(null);
+        try {
+          const info = JSON.parse(stdout);
+          resolve({
+            address: info.address || ref,
+            fgPid: extractAgentPid(info),
+            sessionId: extractSessionId(info),
+            name: cleanDisplayName(info, ref),
+            program: detectProgram(info),
+            cwd: info.foreground?.cwd || info.cwd || null,
+            turn: Number.isFinite(Number(info.turn)) ? Number(info.turn) : null,
+          });
+        } catch {
+          resolve(null);
+        }
+      },
+    );
+  });
+}
+
+const now = Date.now();
+const storeDir = defaultStoreDir();
+const fromRef = (process.env.HC_TERMINAL_ID || "").trim();
+
+const [fromInfo, toInfo] = await Promise.all([
+  fromRef ? queryTerminal(fromRef) : Promise.resolve(null),
+  queryTerminal(parsed.target),
+]);
+
+const attachment = parsed.kind === "put" ? describeAttachment(parsed.filePath) : null;
+
+appendEvent(storeDir, {
+  ts: now,
+  fromAddress: fromInfo?.address || fromRef || "human",
+  fromFgPid: fromInfo?.fgPid ?? null,
+  fromSessionId: fromInfo?.sessionId ?? null,
+  fromName: fromInfo?.name || fromRef || "You",
+  fromProgram: fromInfo?.program || (fromRef ? null : "human"),
+  fromCwd: fromInfo?.cwd || null,
+  fromTurn: fromInfo?.turn ?? null,
+  toAddress: toInfo?.address || parsed.target,
+  toFgPid: toInfo?.fgPid ?? null,
+  toSessionId: toInfo?.sessionId ?? null,
+  toName: toInfo?.name || parsed.target,
+  toProgram: toInfo?.program || null,
+  toCwd: toInfo?.cwd || null,
+  toTurn: toInfo?.turn ?? null,
+  kind: parsed.kind,
+  text: parsed.kind === "message" ? parsed.text : "",
+  attachment,
+});

@@ -1,0 +1,146 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { appendEvent, pairIdFor, parseHcArgs, participantIdFor, readIndex } from "../lib/store.mjs";
+
+test("parseHcArgs handles send flags, quoting, -- separator, and put", () => {
+  assert.deepEqual(parseHcArgs(["send", "t14", "hello world"]), {
+    kind: "message",
+    target: "t14",
+    text: "hello world",
+    flags: { force: false, wait: false, ifStatus: null },
+  });
+
+  assert.deepEqual(
+    parseHcArgs(["--json", "send", "--force", "--if", "idle", "--timeout=30", "vps/t3", "--", "-starts-with-dash"]),
+    {
+      kind: "message",
+      target: "vps/t3",
+      text: "-starts-with-dash",
+      flags: { force: true, wait: false, ifStatus: "idle" },
+    },
+  );
+
+  assert.deepEqual(parseHcArgs(["put", "t14", "/tmp/frame.png"]), {
+    kind: "put",
+    target: "t14",
+    filePath: "/tmp/frame.png",
+  });
+
+  assert.equal(parseHcArgs(["send", "--help"]), null);
+  assert.equal(parseHcArgs(["ls"]), null);
+});
+
+test("pairIdFor is symmetric and preserves @pid participant IDs", () => {
+  assert.equal(participantIdFor("t12", 4201), "t12@4201");
+  assert.equal(participantIdFor("t12", null), "t12");
+  assert.equal(participantIdFor("human", 123), "human");
+  assert.equal(pairIdFor("t14@9001", "t12@4201"), "t12@4201--t14@9001");
+  assert.equal(pairIdFor("t12@4201", "t14@9001"), "t12@4201--t14@9001");
+  assert.equal(pairIdFor("vps/t3", "t12"), "t12--vps_t3");
+});
+
+test("appendEvent isolates distinct agent instances in the same terminal address", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "herdr-chats-test-"));
+  try {
+    const r1 = appendEvent(dir, {
+      ts: 1000,
+      fromAddress: "t12",
+      fromFgPid: 5001,
+      fromName: "Agy Agent",
+      fromProgram: "agy",
+      toAddress: "t14",
+      toFgPid: 6001,
+      toName: "Reviewer",
+      toProgram: "claude",
+      kind: "message",
+      text: "Check the diff",
+    });
+    assert.equal(r1.pairId, "t12@5001--t14@6001");
+
+    // A new agent (PID 9999) starts in t12 and messages t14 -> separate thread!
+    const r2 = appendEvent(dir, {
+      ts: 2000,
+      fromAddress: "t12",
+      fromFgPid: 9999,
+      fromName: "Pi Agent",
+      fromProgram: "pi",
+      toAddress: "t14",
+      toFgPid: 6001,
+      toName: "Reviewer",
+      toProgram: "claude",
+      kind: "message",
+      text: "Fresh session here",
+    });
+    assert.equal(r2.pairId, "t12@9999--t14@6001");
+    assert.notEqual(r1.pairId, r2.pairId);
+
+    const idx = readIndex(dir);
+    assert.equal(Object.keys(idx.threads).length, 2);
+    assert.equal(idx.agents["t12@5001"].name, "Agy Agent");
+    assert.equal(idx.agents["t12@9999"].name, "Pi Agent");
+    assert.equal(idx.threads[r1.pairId].aAddress, "t12");
+    assert.equal(idx.threads[r1.pairId].bAddress, "t14");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hc shim passes through non-send commands and logs instance-scoped send on exit 0 only", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "herdr-chats-shim-"));
+  try {
+    const fakeBin = path.join(tmp, "fake-real");
+    const storeDir = path.join(tmp, "store");
+    fs.mkdirSync(fakeBin, { recursive: true });
+    const fakeHc = path.join(fakeBin, "hc");
+    fs.writeFileSync(
+      fakeHc,
+      `#!/bin/sh
+if [ "$1" = "get" ]; then
+  if [ "$3" = "t12" ]; then echo '{"address":"t12","pid":100,"foreground":{"pid":512,"name":"pi"},"labels":{"where":"Demo / Lead Agent"},"status":{"app":"pi"},"turn":2}'; exit 0; fi
+  if [ "$3" = "t14" ]; then echo '{"address":"t14","pid":200,"foreground":{"pid":614,"name":"claude"},"labels":{"where":"Demo / Diff Reviewer"},"status":{"app":"claude-code"},"turn":1}'; exit 0; fi
+fi
+if [ "$1" = "send" ] && [ "$2" = "fail" ]; then echo "not found" >&2; exit 1; fi
+echo "REAL:$*"
+exit 0
+`,
+      { mode: 0o755 },
+    );
+
+    const shim = path.resolve(import.meta.dirname, "../bin/hc");
+    const env = {
+      ...process.env,
+      HERDR_CHATS_REAL_HC: fakeHc,
+      HERDR_CHATS_DIR: storeDir,
+      HERDR_CHATS_SYNC: "1",
+      HC_TERMINAL_ID: "t12",
+    };
+
+    // Pass-through
+    const rLs = spawnSync(shim, ["ls", "--all"], { encoding: "utf8", env });
+    assert.equal(rLs.status, 0);
+    assert.equal(rLs.stdout.trim(), "REAL:ls --all");
+    assert.equal(fs.existsSync(path.join(storeDir, "index.json")), false);
+
+    // Failed send does NOT log
+    const rFail = spawnSync(shim, ["send", "fail", "nope"], { encoding: "utf8", env });
+    assert.equal(rFail.status, 1);
+    assert.equal(fs.existsSync(path.join(storeDir, "index.json")), false);
+
+    // Successful send logs clean tab names + @fgPid identity
+    const rSend = spawnSync(shim, ["send", "t14", "Line 1\nLine 2"], { encoding: "utf8", env });
+    assert.equal(rSend.status, 0);
+    assert.equal(rSend.stdout.trim(), "REAL:send t14 Line 1\nLine 2");
+
+    const idx = readIndex(storeDir);
+    assert.equal(idx.threads["t12@512--t14@614"].count, 1);
+    assert.equal(idx.agents["t12@512"].name, "Lead Agent");
+    assert.equal(idx.agents["t14@614"].name, "Diff Reviewer");
+    assert.equal(idx.agents["t14@614"].program, "claude");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

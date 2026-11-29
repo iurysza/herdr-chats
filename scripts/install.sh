@@ -1,0 +1,13 @@
+#!/bin/sh
+# Install herdr-chats mod (real copy so Herdr loads local SVGs) and hc shim symlink.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+APP_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
+SHIM_DIR="$HOME/.local/share/herdr-chats/bin"
+
+mkdir -p "$SHIM_DIR" "$APP_HOME/mods/chats"
+ln -sf "$ROOT/bin/hc" "$SHIM_DIR/hc"
+rsync -a --delete --exclude gpui-kit.d.ts --exclude jsconfig.json "$ROOT/mod/chats/" "$APP_HOME/mods/chats/"
+
+herdr-app check "$APP_HOME/mods/chats"
+echo "Installed herdr-chats mod and hc shim."

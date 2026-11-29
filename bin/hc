@@ -1,0 +1,79 @@
+#!/bin/sh
+# Fast transparent PATH shim for hc (herdr-core).
+# Pass-through subcommands avoid subshells and exec the real binary immediately.
+# `send` and `put` detach logging after real hc exits 0 so callers wait ~0 ms extra.
+
+REAL_HC="${HERDR_CHATS_REAL_HC:-}"
+if [ -z "$REAL_HC" ]; then
+  if [ -x "$HOME/.local/bin/hc" ] && [ "$0" != "$HOME/.local/bin/hc" ]; then
+    REAL_HC="$HOME/.local/bin/hc"
+  elif [ -x "$HOME/.local/share/herdr-core/current/Contents/MacOS/herdr-core" ]; then
+    REAL_HC="$HOME/.local/share/herdr-core/current/Contents/MacOS/herdr-core"
+  else
+    SELF_DIR=$(CDPATH= cd -- "${0%/*}" 2>/dev/null && pwd)
+    OLD_IFS="$IFS"
+    IFS=:
+    for dir in $PATH; do
+      [ -z "$dir" ] && dir=.
+      if [ -x "$dir/hc" ] && [ ! -d "$dir/hc" ]; then
+        cand_dir=$(CDPATH= cd -- "$dir" 2>/dev/null && pwd || printf '%s' "$dir")
+        if [ "$cand_dir" != "$SELF_DIR" ]; then
+          REAL_HC="$cand_dir/hc"
+          break
+        fi
+      fi
+    done
+    IFS="$OLD_IFS"
+  fi
+fi
+
+if [ -z "$REAL_HC" ]; then
+  printf 'hc shim: could not locate real hc binary\n' >&2
+  exit 127
+fi
+
+# Detect subcommand without subshells.
+SUBCMD=""
+for arg in "$@"; do
+  case "$arg" in
+    -*) continue ;;
+    *) SUBCMD="$arg"; break ;;
+  esac
+done
+
+# Zero-subshell pass-through for everything except `send` and `put`.
+if [ "${HERDR_CHATS_DISABLE:-0}" = "1" ] || { [ "$SUBCMD" != "send" ] && [ "$SUBCMD" != "put" ]; }; then
+  exec "$REAL_HC" "$@"
+fi
+
+"$REAL_HC" "$@"
+RC=$?
+
+if [ "$RC" -eq 0 ]; then
+  SCRIPT_PATH="$0"
+  if [ -L "$SCRIPT_PATH" ]; then
+    LINK_TARGET=$(readlink "$SCRIPT_PATH" 2>/dev/null || true)
+    case "$LINK_TARGET" in
+      /*) SCRIPT_PATH="$LINK_TARGET" ;;
+      *) SCRIPT_PATH="${0%/*}/$LINK_TARGET" ;;
+    esac
+  fi
+  LOG_SCRIPT="${SCRIPT_PATH%/*}/log-hc.mjs"
+  if [ -f "$LOG_SCRIPT" ]; then
+    RUNNER=""
+    if command -v bun >/dev/null 2>&1; then
+      RUNNER="bun"
+    elif command -v node >/dev/null 2>&1; then
+      RUNNER="node"
+    fi
+    if [ -n "$RUNNER" ]; then
+      if [ "${HERDR_CHATS_SYNC:-0}" = "1" ]; then
+        "$RUNNER" "$LOG_SCRIPT" "$REAL_HC" "$@" </dev/null >/dev/null 2>&1 || true
+      else
+        ("$RUNNER" "$LOG_SCRIPT" "$REAL_HC" "$@" </dev/null >/dev/null 2>&1 &)
+      fi
+    fi
+  fi
+fi
+
+exit "$RC"

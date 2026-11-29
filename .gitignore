@@ -1,0 +1,4 @@
+.DS_Store
+node_modules/
+mod/chats/gpui-kit.d.ts
+mod/chats/jsconfig.json
