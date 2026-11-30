@@ -1281,8 +1281,8 @@ export default class Chats extends View {
     const title = isShell
       ? "No agent running in this tab"
       : meName
-        ? "No chats yet"
-        : "Focus an agent to see its chats";
+        ? "No agent chats yet"
+        : "Focus an agent to see its agent chats";
     const helper = isShell
       ? "Chats belong to each agent session. Switch to a live peer to inspect archived history."
       : meName
@@ -1448,7 +1448,7 @@ export default class Chats extends View {
             .bg(t.chrome)
             .border_b_1()
             .border_color(t.border)
-            .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Chats"))
+            .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Agent Chat"))
             .child(
               h_flex()
                 .id("chats-overlay-close")

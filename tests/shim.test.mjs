@@ -102,6 +102,7 @@ test("hc shim passes through non-send commands and logs instance-scoped send on 
 if [ "$1" = "get" ]; then
   if [ "$3" = "t12" ]; then echo '{"address":"t12","pid":100,"foreground":{"pid":512,"name":"pi"},"labels":{"where":"Demo / Lead Agent"},"status":{"app":"pi"},"turn":2}'; exit 0; fi
   if [ "$3" = "t14" ]; then echo '{"address":"t14","pid":200,"foreground":{"pid":614,"name":"claude"},"labels":{"where":"Demo / Diff Reviewer"},"status":{"app":"claude-code"},"turn":1}'; exit 0; fi
+  if [ "$3" = "t99" ]; then echo '{"address":"t99","pid":900,"foreground":{"pid":900,"name":"zsh"},"labels":{"where":"Demo / Shell"},"status":null,"turn":0}'; exit 0; fi
 fi
 if [ "$1" = "send" ] && [ "$2" = "fail" ]; then echo "not found" >&2; exit 1; fi
 echo "REAL:$*"
@@ -128,6 +129,18 @@ exit 0
     // Failed send does NOT log
     const rFail = spawnSync(shim, ["send", "fail", "nope"], { encoding: "utf8", env });
     assert.equal(rFail.status, 1);
+    assert.equal(fs.existsSync(path.join(storeDir, "index.json")), false);
+
+    // Direct send without HC_TERMINAL_ID (human/script) does NOT log
+    const envNoTerm = { ...env };
+    delete envNoTerm.HC_TERMINAL_ID;
+    const rHuman = spawnSync(shim, ["send", "t14", "direct from human"], { encoding: "utf8", env: envNoTerm });
+    assert.equal(rHuman.status, 0);
+    assert.equal(fs.existsSync(path.join(storeDir, "index.json")), false);
+
+    // Send from a plain interactive shell (no agent running) does NOT log
+    const rShell = spawnSync(shim, ["send", "t14", "from zsh"], { encoding: "utf8", env: { ...env, HC_TERMINAL_ID: "t99" } });
+    assert.equal(rShell.status, 0);
     assert.equal(fs.existsSync(path.join(storeDir, "index.json")), false);
 
     // Successful send logs clean tab names + @fgPid identity

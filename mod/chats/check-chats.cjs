@@ -97,6 +97,7 @@ const idx = parseIndex(JSON.stringify({
   threads: {
     "t12@101--t14@202": { id: "t12@101--t14@202", a: "t12@101", b: "t14@202", aAddress: "t12", bAddress: "t14", count: 4, lastAt: 5000, lastFrom: "t14@202", lastPreview: "Looks good" },
     "t12@101--t23@303": { id: "t12@101--t23@303", a: "t12@101", b: "t23@303", aAddress: "t12", bAddress: "t23", count: 2, lastAt: 3000, lastFrom: "t12@101", lastPreview: "Run tests" },
+    "human--t12@101": { id: "human--t12@101", a: "human", b: "t12@101", aAddress: "human", bAddress: "t12", count: 11, lastAt: 9000, lastFrom: "human", lastPreview: "Direct human send" },
   },
 }));
 

@@ -189,8 +189,13 @@ export function windowMessages(messages, limit = DEFAULT_MSG_WINDOW) {
   return { visible: messages.slice(hiddenCount), hiddenCount };
 }
 
+export function isHumanParticipant(id, addr = null) {
+  const a = String(addr || addressOfParticipant(id)).trim().toLowerCase();
+  return !a || a === "human";
+}
+
 export function peersForAgent(index, address, liveMap = new Map(), seenMap = {}) {
-  if (!index || !address) return [];
+  if (!index || !address || isHumanParticipant(address)) return [];
   const liveMe = liveMap.get(address) || null;
   // If this tab is currently a plain shell (agent exited), it has no active chats.
   if (liveMe && (liveMe.isShell || !liveMe.isAgent)) return [];
@@ -208,6 +213,8 @@ export function peersForAgent(index, address, liveMap = new Map(), seenMap = {})
   for (const thread of list) {
     const aAddr = thread.aAddress || addressOfParticipant(thread.a);
     const bAddr = thread.bAddress || addressOfParticipant(thread.b);
+    // Agent-to-agent comms only: skip direct human threads.
+    if (isHumanParticipant(thread.a, aAddr) || isHumanParticipant(thread.b, bAddr)) continue;
     const isA = aAddr === address;
     const myId = isA ? thread.a : thread.b;
     const peerId = isA ? thread.b : thread.a;
@@ -218,23 +225,14 @@ export function peersForAgent(index, address, liveMap = new Map(), seenMap = {})
 
     const livePeer = liveMap.get(peerAddr) || null;
     const storedPeer = index.agents?.[peerId] || null;
-    const isHuman = peerId === "human" || peerAddr === "human";
-    const peerAlive = !isHuman && Boolean(livePeer) && participantMatchesLive(peerId, storedPeer, livePeer);
-    const status = isHuman
-      ? "human"
-      : peerAlive
-        ? (livePeer.status || "idle")
-        : "exited";
-    const name = isHuman
-      ? "You"
-      : peerAlive
-        ? (livePeer.title || livePeer.name || storedPeer?.name || peerAddr)
-        : (storedPeer?.name || peerAddr);
-    const program = isHuman
-      ? "human"
-      : peerAlive
-        ? (livePeer.programKey || storedPeer?.program || null)
-        : (storedPeer?.program || null);
+    const peerAlive = Boolean(livePeer) && participantMatchesLive(peerId, storedPeer, livePeer);
+    const status = peerAlive ? (livePeer.status || "idle") : "exited";
+    const name = peerAlive
+      ? (livePeer.title || livePeer.name || storedPeer?.name || peerAddr)
+      : (storedPeer?.name || peerAddr);
+    const program = peerAlive
+      ? (livePeer.programKey || storedPeer?.program || null)
+      : (storedPeer?.program || null);
     const seenAt = Number(seenMap?.[thread.id]) || 0;
     const unread = Boolean(thread.lastAt && (thread.lastFrom === peerId || addressOfParticipant(thread.lastFrom) === peerAddr) && thread.lastAt > seenAt);
 
@@ -262,7 +260,7 @@ export function peersForAgent(index, address, liveMap = new Map(), seenMap = {})
 }
 
 export function chatSummaryForAgent(index, address, seenMap = {}, liveMe = null) {
-  if (!index || !address) return { peers: 0, unread: 0, latestThreadId: null };
+  if (!index || !address || isHumanParticipant(address)) return { peers: 0, unread: 0, latestThreadId: null };
   if (liveMe && (liveMe.isShell || !liveMe.isAgent)) return { peers: 0, unread: 0, latestThreadId: null };
 
   const list = index.byAddress instanceof Map
@@ -282,6 +280,7 @@ export function chatSummaryForAgent(index, address, seenMap = {}, liveMe = null)
   for (const thread of list) {
     const aAddr = thread.aAddress || addressOfParticipant(thread.a);
     const bAddr = thread.bAddress || addressOfParticipant(thread.b);
+    if (isHumanParticipant(thread.a, aAddr) || isHumanParticipant(thread.b, bAddr)) continue;
     const isA = aAddr === address;
     const myId = isA ? thread.a : thread.b;
     const peerId = isA ? thread.b : thread.a;

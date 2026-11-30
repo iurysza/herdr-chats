@@ -9,6 +9,16 @@ const hcArgs = process.argv.slice(3);
 const parsed = parseHcArgs(hcArgs);
 if (!parsed) process.exit(0);
 
+const SHELL_NAMES = new Set(["zsh", "bash", "sh", "fish", "nu", "pwsh", "dash", "ksh", "shell"]);
+
+function isPlainShell(info) {
+  if (!info || typeof info !== "object") return false;
+  if (info.status?.app || info.labels?.["pi.session.file"]) return false;
+  if (extractAgentPid(info)) return false;
+  const prog = detectProgram(info);
+  return !prog || SHELL_NAMES.has(prog);
+}
+
 function detectProgram(info) {
   if (!info || typeof info !== "object") return null;
   const raw =
@@ -73,6 +83,7 @@ function queryTerminal(ref) {
             sessionId: extractSessionId(info),
             name: cleanDisplayName(info, ref),
             program: detectProgram(info),
+            isShell: isPlainShell(info),
             cwd: info.foreground?.cwd || info.cwd || null,
             turn: Number.isFinite(Number(info.turn)) ? Number(info.turn) : null,
           });
@@ -87,24 +98,32 @@ function queryTerminal(ref) {
 const now = Date.now();
 const storeDir = defaultStoreDir();
 const fromRef = (process.env.HC_TERMINAL_ID || "").trim();
+// Agent-to-agent comms only: ignore direct sends from outside a terminal (human/scripts).
+if (!fromRef || fromRef.toLowerCase() === "human") process.exit(0);
 
 const [fromInfo, toInfo] = await Promise.all([
-  fromRef ? queryTerminal(fromRef) : Promise.resolve(null),
+  queryTerminal(fromRef),
   queryTerminal(parsed.target),
 ]);
+
+// Ignore sends where either endpoint is human, self, or a plain interactive shell.
+const fromAddress = fromInfo?.address || fromRef;
+const toAddress = toInfo?.address || parsed.target;
+if (!toAddress || toAddress.toLowerCase() === "human" || fromAddress === toAddress) process.exit(0);
+if (fromInfo?.isShell || toInfo?.isShell) process.exit(0);
 
 const attachment = parsed.kind === "put" ? describeAttachment(parsed.filePath) : null;
 
 appendEvent(storeDir, {
   ts: now,
-  fromAddress: fromInfo?.address || fromRef || "human",
+  fromAddress,
   fromFgPid: fromInfo?.fgPid ?? null,
   fromSessionId: fromInfo?.sessionId ?? null,
-  fromName: fromInfo?.name || fromRef || "You",
-  fromProgram: fromInfo?.program || (fromRef ? null : "human"),
+  fromName: fromInfo?.name || fromRef,
+  fromProgram: fromInfo?.program || null,
   fromCwd: fromInfo?.cwd || null,
   fromTurn: fromInfo?.turn ?? null,
-  toAddress: toInfo?.address || parsed.target,
+  toAddress,
   toFgPid: toInfo?.fgPid ?? null,
   toSessionId: toInfo?.sessionId ?? null,
   toName: toInfo?.name || parsed.target,
