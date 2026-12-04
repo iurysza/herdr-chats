@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld });`,
 );
 fn(exportsObj);
 
@@ -29,6 +29,7 @@ const {
   parseChatLink,
   formatBytes,
   harnessGlyph,
+  chordHeld,
 } = exportsObj;
 
 // 1. parseThread merges recent hc put onto following message from same sender.
@@ -166,5 +167,64 @@ const w = windowMessages(Array.from({ length: 120 }, (_, i) => i), 80);
 assert.equal(w.visible.length, 80);
 assert.equal(w.hiddenCount, 40);
 assert.equal(w.visible[0], 40);
+
+// 6. Modifier guard: bare letters (and shift) act, ⌃ / ⌥ / ⌘ chords are left to the keymap.
+assert.equal(chordHeld(undefined), false);
+assert.equal(chordHeld({ shift: false, control: false, alt: false, platform: false, function: false }), false);
+assert.equal(chordHeld({ shift: true, control: false, alt: false, platform: false }), false);
+assert.equal(chordHeld({ control: true }), true);
+assert.equal(chordHeld({ alt: true }), true);
+assert.equal(chordHeld({ platform: true }), true);
+assert.equal(chordHeld({ control: true, alt: true }), true);
+
+// 7. Panel focus: watcher started from init() in panel mode only, no render-time claim; onKey guards chords except escape.
+const mainSrc = fs.readFileSync(path.join(__dirname, "main.js"), "utf8");
+assert.doesNotMatch(mainSrc, /claimPanelFocus/);
+const ctor = mainSrc.slice(mainSrc.indexOf("  init(p, cx) {"), mainSrc.indexOf("async close()"));
+assert.match(ctor, /if \(p\?\.overlay\) cx\.timer\.after\(0, \(\) => this\.listFocus\.focus\(\)\);\n\s*else watchPanelFocus\(this, "chats", cx, \(\) => this\.listFocus\);/);
+const renderSrc = mainSrc.slice(mainSrc.indexOf("  render(cx) {"));
+assert.doesNotMatch(renderSrc, /PanelFocus\(/);
+const onKeySrc = mainSrc.slice(mainSrc.indexOf("  onKey(e, cx, activePeer) {"), mainSrc.indexOf("  setHot("));
+assert.match(onKeySrc, /if \(k !== "escape" && chordHeld\(e\.modifiers\)\) return;/);
+assert.ok(onKeySrc.indexOf("chordHeld") < onKeySrc.indexOf('k === "a"'));
+
+// 8. watchPanelFocus: takes the keyboard once per fresh request for its slot, only when that slot is in front.
+const pfSrc = fs.readFileSync(path.join(__dirname, "panel-focus.js"), "utf8")
+  .replace(/^import .*$/m, "")
+  .replace(/^export\s+/gm, "");
+const harness = { shared: {}, layoutRoot: null };
+const pf = new Function("shared", "setShared", "layout",
+  `${pfSrc}\nreturn { watchPanelFocus, askPanelFocus, slotInFront };`)(
+  (k) => harness.shared[k], (k, v) => { harness.shared[k] = v; }, () => harness.layoutRoot);
+const layoutWith = (active, hidden = false) => ({ id: "root", children: [{ id: "panel", hidden, children: [{ id: "panel-body", active }] }] });
+let tick = null, every = null, focusCalls = 0, focusedNow = false, notified = 0;
+const view = {};
+const handle = { focus() { focusCalls++; focusedNow = true; }, is_focused: () => focusedNow };
+const fakeCx = { timer: { every(ms, fn) { every = ms; tick = fn; return 1; } }, notify() { notified++; } };
+pf.watchPanelFocus(view, "chats", fakeCx, () => handle);
+assert.equal(every, 100);
+tick(fakeCx); // no request
+assert.equal(focusCalls, 0);
+harness.layoutRoot = layoutWith("mentions");
+pf.askPanelFocus("chats");
+tick(fakeCx); // request, but chats not in front yet
+assert.equal(focusCalls, 0);
+harness.layoutRoot = layoutWith("chats");
+tick(fakeCx); // now in front: takes it
+assert.equal(focusCalls, 1);
+assert.equal(notified, 1);
+tick(fakeCx); // same request: only once
+assert.equal(focusCalls, 1);
+pf.askPanelFocus("mentions");
+tick(fakeCx); // another page's request
+assert.equal(focusCalls, 1);
+pf.askPanelFocus("chats");
+harness.layoutRoot = layoutWith("chats", true);
+tick(fakeCx); // panel hidden
+assert.equal(focusCalls, 1);
+harness.layoutRoot = layoutWith("chats");
+harness.shared["t3.panelFocus"].at = Date.now() - 2000;
+tick(fakeCx); // stale request
+assert.equal(focusCalls, 1);
 
 console.log("check-chats: all assertions passed");

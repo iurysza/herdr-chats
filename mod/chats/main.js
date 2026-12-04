@@ -23,12 +23,13 @@ import {
   watchFolder,
   window as appWindow,
 } from "herdr";
-import { askPanelFocus, claimPanelFocus, slotInFront } from "./panel-focus.js";
+import { askPanelFocus, slotInFront, watchPanelFocus } from "./panel-focus.js";
 import {
   DEFAULT_MSG_WINDOW,
   JUMP_KEY,
   SEEN_KEY,
   addressOfParticipant,
+  chordHeld,
   dayBounds,
   formatBytes,
   formatClock,
@@ -208,7 +209,9 @@ export default class Chats extends View {
     this.asyncCx = null;
 
     if (checking()) return;
+    // Overlay: take the keyboard on mount. Panel: watch for ⌘2 / ⌃Tab requests from init, since a hidden copy isn't redrawn.
     if (p?.overlay) cx.timer.after(0, () => this.listFocus.focus());
+    else watchPanelFocus(this, "chats", cx, () => this.listFocus);
 
     cx.spawn(async (acx) => {
       this.asyncCx = acx;
@@ -620,6 +623,8 @@ export default class Chats extends View {
 
   onKey(e, cx, activePeer) {
     const k = String(e.key || "").toLowerCase();
+    // Single-letter actions only on a bare key: ⌘A, ⌃⌥P and the like belong to the keymap, not to Chats.
+    if (k !== "escape" && chordHeld(e.modifiers)) return;
     if (k === "escape") {
       this.leavePanel();
       cx.stop_propagation();
@@ -1379,7 +1384,6 @@ export default class Chats extends View {
     const overlay = Boolean(props()?.overlay);
 
     if (!checking()) {
-      if (!overlay) claimPanelFocus(this, "chats", cx, () => this.listFocus);
       const changed = this.applyFocusAndJump();
       if (changed && !this.lastRawIdx && !this.reloadingIdx) {
         cx.spawn((cx) => this.reloadIndex(cx, false));

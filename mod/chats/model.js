@@ -362,3 +362,8 @@ export function harnessGlyph(programKey) {
   if (k === "human") return { text: "I", tone: "ansi2" };
   return { text: "T", tone: "muted" };
 }
+
+/** True when a key event carries ⌃, ⌥ or ⌘: a chord for the keymap, not one of Chats' bare-letter actions. Shift is allowed. */
+export function chordHeld(modifiers) {
+  return Boolean(modifiers && (modifiers.control || modifiers.alt || modifiers.platform));
+}
