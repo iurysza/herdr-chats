@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld });`,
 );
 fn(exportsObj);
 
@@ -16,6 +16,8 @@ const {
   addressOfParticipant,
   pidOfParticipant,
   normalizeProgram,
+  isExternalBot,
+  probePidFromHcInfo,
   participantMatchesLive,
   pairIdFor,
   parseIndex,
@@ -151,6 +153,55 @@ assert.equal(parseChatLink({ kind: "url", url: "https://example.com" }), null);
 // 5. helpers, inline images, dayBounds, windowing
 assert.equal(formatBytes(2048), "2 KB");
 assert.equal(harnessGlyph("pi").text, "π");
+assert.deepEqual(harnessGlyph("grokbot"), { text: "G", tone: "ansi6" });
+assert.deepEqual(harnessGlyph("grokbot:hal"), { text: "HA", tone: "ansi6" });
+assert.deepEqual(harnessGlyph("grokbot:seek-deep"), { text: "SD", tone: "ansi6" });
+
+// 5b. probePidFromHcInfo distinguishes direct-exec agents (fg === pid) from exited plain shells.
+assert.equal(
+  probePidFromHcInfo({ pid: 40640, foreground: { pid: 40865, name: "node" }, status: { app: "pi" } }),
+  40865,
+);
+assert.equal(
+  probePidFromHcInfo({ pid: 85288, foreground: { pid: 85288, name: "node" }, argv: ["pi", "--approve"], status: { app: "pi" } }),
+  null,
+);
+assert.equal(
+  probePidFromHcInfo({ pid: 900, foreground: { pid: 900, name: "zsh" }, argv: ["/bin/zsh"], status: null }),
+  0,
+);
+assert.equal(
+  probePidFromHcInfo({ pid: 40640, foreground: { pid: 40640, name: "zsh" }, labels: { "pi.session.file": "/stale.jsonl" }, status: null }),
+  0,
+);
+
+// 5c. External bot peers show as external (not exited) on direct-exec bridge sessions.
+const botIdx = parseIndex(JSON.stringify({
+  version: 1,
+  updatedAt: 9000,
+  agents: {
+    t1tr: { id: "t1tr", address: "t1tr", fgPid: null, name: "grokbot-bridge", program: "pi", turn: 5 },
+    grokbot: { id: "grokbot", address: "grokbot", fgPid: null, name: "Grok Bot", program: "grokbot" },
+    hal: { id: "hal", address: "hal", fgPid: null, name: "HAL", program: "grokbot:hal" },
+  },
+  threads: {
+    "grokbot--t1tr": { id: "grokbot--t1tr", a: "grokbot", b: "t1tr", aAddress: "grokbot", bAddress: "t1tr", count: 2, lastAt: 8000, lastFrom: "grokbot", lastPreview: "[t1] hi" },
+    "hal--t1tr": { id: "hal--t1tr", a: "hal", b: "t1tr", aAddress: "hal", bAddress: "t1tr", count: 1, lastAt: 9000, lastFrom: "hal", lastPreview: "[jh1] scan" },
+  },
+}));
+const bridgeLive = new Map([
+  ["t1tr", { address: "t1tr", title: "grokbot-bridge", status: "done", isShell: false, isAgent: true, fgPid: null, programKey: "pi", turn: 6 }],
+]);
+const bridgePeers = peersForAgent(botIdx, "t1tr", bridgeLive, {});
+assert.equal(bridgePeers.length, 2);
+assert.equal(bridgePeers[0].peerAddress, "hal");
+assert.equal(bridgePeers[0].peerName, "HAL");
+assert.equal(bridgePeers[0].external, true);
+assert.equal(bridgePeers[0].exited, false);
+assert.equal(bridgePeers[0].status, "external");
+assert.equal(bridgePeers[1].peerAddress, "grokbot");
+assert.equal(bridgePeers[1].external, true);
+assert.equal(bridgePeers[1].exited, false);
 assert.equal(pairIdFor("t14", "t12"), "t12--t14");
 const imgs = extractInlineImages("Check ~/shot.png and /tmp/diff.webp please", "/Users/me");
 assert.equal(imgs.length, 2);

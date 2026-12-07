@@ -39,6 +39,7 @@ import {
   parseIndex,
   parseThread,
   peersForAgent,
+  probePidFromHcInfo,
   windowMessages,
 } from "./model.js";
 
@@ -119,7 +120,7 @@ function statusColor(t, status) {
   if (status === "working") return t.working;
   if (status === "blocked") return t.blocked;
   if (status === "done" || status === "idle") return t.ansi2;
-  if (status === "human") return t.ansi6 ?? t.accent;
+  if (status === "human" || status === "external") return t.ansi6 ?? t.accent;
   return t.dim;
 }
 
@@ -429,12 +430,7 @@ export default class Chats extends View {
         let nextPid = null;
         if (res?.code === 0 && res.stdout) {
           try {
-            const info = JSON.parse(res.stdout);
-            const fg = Number(info?.foreground?.pid);
-            const shellPid = Number(info?.pid);
-            if (Number.isInteger(fg) && fg > 0) {
-              nextPid = fg !== shellPid ? fg : 0;
-            }
+            nextPid = probePidFromHcInfo(JSON.parse(res.stdout));
           } catch { /* ignore */ }
         }
         const prev = this.fgPids.has(address) ? this.fgPids.get(address) : undefined;
@@ -632,10 +628,10 @@ export default class Chats extends View {
       this.showAll = !this.showAll;
       cx.notify();
       cx.stop_propagation();
-    } else if (k === "p" && activePeer && !activePeer.exited && activePeer.peerAddress !== "human") {
+    } else if (k === "p" && activePeer && !activePeer.exited && !activePeer.external && activePeer.peerAddress !== "human") {
       run("terminal.peek", { terminal: activePeer.peerAddress });
       cx.stop_propagation();
-    } else if (k === "f" && activePeer && !activePeer.exited && activePeer.peerAddress !== "human") {
+    } else if (k === "f" && activePeer && !activePeer.exited && !activePeer.external && activePeer.peerAddress !== "human") {
       run("agent.focus", { terminal: activePeer.peerAddress });
       cx.stop_propagation();
     }
@@ -761,7 +757,7 @@ export default class Chats extends View {
   }
 
   renderPairHeader(t, font, me, peer) {
-    const canJump = !peer.exited && peer.peerAddress !== "human";
+    const canJump = !peer.exited && !peer.external && peer.peerAddress !== "human";
     const peekHot = this.hot === "chats-peek-btn";
     const focusHot = this.hot === "chats-focus-btn";
     return h_flex()
@@ -854,7 +850,7 @@ export default class Chats extends View {
                 .border_color(t.border)
                 .text_size(11)
                 .text_color(t.dim)
-                .child(peer.peerAddress === "human" ? "Direct" : "Exited"),
+                .child(peer.peerAddress === "human" ? "Direct" : peer.external ? "Bot" : "Exited"),
             ),
           ),
       );
@@ -908,7 +904,7 @@ export default class Chats extends View {
                     .text_color(active || p.unread ? t.foreground : p.exited ? t.muted : t.foreground)
                     .child(p.peerName),
                 )
-                .when(p.exited, (el) =>
+                .when(p.exited || p.external, (el) =>
                   el.child(
                     h_flex()
                       .h(18)
@@ -921,7 +917,7 @@ export default class Chats extends View {
                       .border_color(t.border)
                       .text_size(10.5)
                       .text_color(t.dim)
-                      .child("Exited"),
+                      .child(p.external ? "Bot" : "Exited"),
                   ),
                 )
                 .when(p.unread || !p.exited, (el) =>
@@ -1174,6 +1170,7 @@ export default class Chats extends View {
       const avatarId = `chat-avatar-${i}`;
       const avatarHot = this.hot === avatarId;
       const senderExited = !isMe && !isHuman && peer.exited;
+      const senderBot = !isMe && !isHuman && peer.external;
       const avatarSlot = sameAsNext
         ? div().w(20).h(20).flex_none()
         : Popup.new(
@@ -1200,8 +1197,8 @@ export default class Chats extends View {
                   .bg(t.chrome)
                   .shadow_md()
                   .child(div().text_size(11.5).font_medium().text_color(t.foreground).child(senderName))
-                  .when(senderExited, (el) =>
-                    el.child(div().text_size(10.5).text_color(t.dim).child("Exited")),
+                  .when(senderExited || senderBot, (el) =>
+                    el.child(div().text_size(10.5).text_color(t.dim).child(senderBot ? "Bot" : "Exited")),
                   ),
               ),
             );
@@ -1413,7 +1410,7 @@ export default class Chats extends View {
       (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
       peers[0] ||
       null;
-    if (!checking() && activePeer && !activePeer.exited && activePeer.peerAddress !== "human") {
+    if (!checking() && activePeer && !activePeer.exited && !activePeer.external && activePeer.peerAddress !== "human") {
       this.probeFgPid(activePeer.peerAddress, cx, false);
     }
 

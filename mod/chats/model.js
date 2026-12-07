@@ -96,6 +96,32 @@ export function parseIndex(raw) {
   }
 }
 
+export function isExternalBot(storedAgent) {
+  const prog = normalizeProgram(storedAgent?.program);
+  return Boolean(prog && (prog === "grokbot" || prog.startsWith("grokbot:")));
+}
+
+/**
+ * Extract live foreground agent PID from `hc get --json` output:
+ * - positive integer: agent running as a child of a shell (fg !== pid)
+ * - null: direct-exec agent (fg === pid, e.g. `hc run ... pi`) or missing pid
+ * - 0: terminal is a plain interactive shell (agent exited or never started)
+ */
+export function probePidFromHcInfo(info) {
+  if (!info || typeof info !== "object") return null;
+  const fg = Number(info.foreground?.pid);
+  const rootPid = Number(info.pid);
+  if (!Number.isInteger(fg) || fg <= 0) return null;
+  if (fg !== rootPid) return fg;
+  const fgProg = normalizeProgram(info.foreground?.name);
+  if (fgProg === "shell") return 0;
+  if (info.status?.app || info.labels?.["pi.session.file"]) return null;
+  const rootBin = Array.isArray(info.argv) && info.argv[0] ? String(info.argv[0]).split("/").pop() : "";
+  const prog = fgProg || normalizeProgram(rootBin);
+  if (prog && prog !== "shell" && prog !== "human") return null;
+  return 0;
+}
+
 /**
  * True only when a live terminal currently hosts the SAME agent instance that participated in a thread.
  * Prevents an exited shell or a newly launched agent in the same pane from inheriting prior chats.
@@ -225,8 +251,9 @@ export function peersForAgent(index, address, liveMap = new Map(), seenMap = {})
 
     const livePeer = liveMap.get(peerAddr) || null;
     const storedPeer = index.agents?.[peerId] || null;
-    const peerAlive = Boolean(livePeer) && participantMatchesLive(peerId, storedPeer, livePeer);
-    const status = peerAlive ? (livePeer.status || "idle") : "exited";
+    const external = isExternalBot(storedPeer);
+    const peerAlive = !external && Boolean(livePeer) && participantMatchesLive(peerId, storedPeer, livePeer);
+    const status = external ? "external" : peerAlive ? (livePeer.status || "idle") : "exited";
     const name = peerAlive
       ? (livePeer.title || livePeer.name || storedPeer?.name || peerAddr)
       : (storedPeer?.name || peerAddr);
@@ -247,6 +274,7 @@ export function peersForAgent(index, address, liveMap = new Map(), seenMap = {})
       peerProgram: program,
       peerProgramObj: peerAlive ? (livePeer?.program || null) : null,
       status,
+      external,
       exited: status === "exited",
       count: Number(thread.count) || 0,
       lastAt: Number(thread.lastAt) || 0,
@@ -353,6 +381,14 @@ export function formatBytes(n) {
 
 export function harnessGlyph(programKey) {
   const k = String(programKey || "").toLowerCase();
+  if (k === "grokbot") return { text: "G", tone: "ansi6" };
+  if (k.startsWith("grokbot:")) {
+    const parts = k.slice("grokbot:".length).split(/[^a-z0-9]+/).filter(Boolean);
+    const letters = parts.length >= 2
+      ? (parts[0][0] + parts[1][0]).toUpperCase()
+      : (parts[0]?.slice(0, 2) || "G").toUpperCase();
+    return { text: letters, tone: "ansi6" };
+  }
   if (k.includes("pi")) return { text: "π", tone: "ansi5" };
   if (k.includes("claude")) return { text: "C", tone: "blocked" };
   if (k.includes("codex")) return { text: "X", tone: "ansi2" };

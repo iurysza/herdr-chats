@@ -77,13 +77,19 @@ When docked, Inbox cards show a peer-chat badge (highlighted on unread messages)
 
 ## Grok Bot thread
 
-`bin/log-grokbot.mjs` logs the Grok Bot <-> grokbot-bridge conversation as one thread (`grokbot--grokbot-bridge`) in the normal store. Call it from the grokbot-send and inbound hooks; it logs message bodies only (never the webhook URL, key or headers), truncates to 4000 characters and always exits 0.
+Herdr Chats records both sides of external bot conversations (Grok Bot, HAL, Seek Deep, etc.) against the live `grokbot-bridge` session (`<bot>--<bridgeAddr>`, e.g. `grokbot--t1tr` or `hal--t1tr`) in the normal JSONL store so they appear in the Chats panel, count in Herdr Inbox badges, and stay queryable with `jq`.
+
+- **Inbound (bot -> bridge):** `hc send` calls from outside Herdr whose text starts with `[<bot> task <id>]`, `[<bot> note <id>]`, or `[grokbot/<bot> task <id>]` are logged automatically by the `hc` shim. For non-`hc` inbound paths, call `bin/log-grokbot.mjs in`.
+- **Outbound (bridge -> bot):** call `bin/log-grokbot.mjs out '<json>'` from `grokbot-send`. If `payload.bot` / `payload.to` or `--bot` is omitted, it automatically routes replies back to whichever named bot sent `[<task_id>]` in the current bridge session (defaulting to `Grok Bot`).
+- Only message bodies are stored (never webhook URLs, keys or headers). Text is truncated to 4000 characters and the logger always exits `0`.
 
 ```sh
-# bridge -> Grok Bot: pass the grokbot-send JSON payload (from, task_id, status, agent, summary, or task for a ping)
+# bridge -> bot: pass the grokbot-send JSON payload (from, task_id, status, agent, summary, optional bot/to, or task for a ping)
 node bin/log-grokbot.mjs out '{"task_id":"t42","status":"done","agent":"lead","summary":"All green"}'
-# Grok Bot -> bridge
+# bot -> bridge (explicit hook; optional if inbound already goes through the hc shim)
 node bin/log-grokbot.mjs in t42 'thanks, ship it'
+node bin/log-grokbot.mjs in --bot HAL jh1 'scan Berlin roles'
+node bin/log-grokbot.mjs in '[grokbot/seek-deep task s1] research GPUI'
 ```
 
 ## Architecture
@@ -95,7 +101,7 @@ Start with the [Herdr Chats knowledge base](./ai-artifacts/_index.md). It define
 Run the shim integration suite, pure model assertions and Herdr App mod check:
 
 ```sh
-node --test tests/
+node --test tests/*.test.mjs
 node mod/chats/check-chats.cjs
 herdr-app check ~/.config/herdr-app/mods/chats
 ```
