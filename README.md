@@ -75,6 +75,17 @@ When docked, Inbox cards show a peer-chat badge (highlighted on unread messages)
 | `ctrl-tab`, `ctrl-shift-tab` | Cycle right-panel tabs while focused inside Herdr Inbox |
 | `cmd-w` | Close the Chats right-panel tab |
 
+## Grok Bot thread
+
+`bin/log-grokbot.mjs` logs the Grok Bot <-> grokbot-bridge conversation as one thread (`grokbot--grokbot-bridge`) in the normal store. Call it from the grokbot-send and inbound hooks; it logs message bodies only (never the webhook URL, key or headers), truncates to 4000 characters and always exits 0.
+
+```sh
+# bridge -> Grok Bot: pass the grokbot-send JSON payload (from, task_id, status, agent, summary, or task for a ping)
+node bin/log-grokbot.mjs out '{"task_id":"t42","status":"done","agent":"lead","summary":"All green"}'
+# Grok Bot -> bridge
+node bin/log-grokbot.mjs in t42 'thanks, ship it'
+```
+
 ## Architecture
 
 Start with the [Herdr Chats knowledge base](./ai-artifacts/_index.md). It defines the [domain language](./ai-artifacts/CONTEXT.md) and documents the [runtime architecture](./ai-artifacts/architecture.md), covering the PATH shim, `address@pid` instance isolation, store locking and Herdr Inbox link handling.
@@ -84,7 +95,7 @@ Start with the [Herdr Chats knowledge base](./ai-artifacts/_index.md). It define
 Run the shim integration suite, pure model assertions and Herdr App mod check:
 
 ```sh
-node --test tests/shim.test.mjs
+node --test tests/
 node mod/chats/check-chats.cjs
 herdr-app check ~/.config/herdr-app/mods/chats
 ```
