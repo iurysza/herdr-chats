@@ -214,6 +214,23 @@ assert.equal(imgs.length, 2);
 assert.equal(imgs[0].path, "/Users/me/shot.png");
 assert.equal(imgs[1].path, "/tmp/diff.webp");
 
+// Inline image extraction must ignore relative paths and URLs, and accept sentence-ending periods.
+assert.deepEqual(
+  extractInlineImages("Edit mod/chats/icons/grokbot.png and shots/report-light.png and verify-1/2.png", "/Users/me"),
+  [],
+);
+assert.deepEqual(
+  extractInlineImages("See https://example.com/a/b.png, //cdn.example.com/c.png, file:///tmp/d.png and /tmp/a.png.bak", "/Users/me"),
+  [],
+);
+assert.deepEqual(
+  extractInlineImages(
+    "Visible in ~/dev/center-footer.png. Stills: /Users/me/tour-qa-fixes.png. Also (`/tmp/a.png`,\"/tmp/b.jpg\",/tmp/c.gif)",
+    "/Users/me",
+  ).map((x) => x.path),
+  ["/Users/me/dev/center-footer.png", "/Users/me/tour-qa-fixes.png", "/tmp/a.png", "/tmp/b.jpg", "/tmp/c.gif"],
+);
+
 const now = new Date(2026, 10, 29, 17, 30).getTime();
 const b = dayBounds(now);
 assert.equal(formatDayFast(now, b), "Today");

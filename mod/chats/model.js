@@ -4,7 +4,7 @@ export const JUMP_KEY = "chats.jump";
 export const SEEN_KEY = "chats.seen";
 export const DEFAULT_MSG_WINDOW = 80;
 const PUT_MERGE_WINDOW_MS = 15_000;
-const IMAGE_PATH_RE = /(?:~\/|\/)[^\s"'`<>()[\]{}|]+?\.(?:png|jpe?g|webp|gif|bmp|tiff)(?=$|[\s"'`<>()[\]{}|,:;!?])/gi;
+const IMAGE_PATH_RE = /(?:^|[\s"'`<>()[\]{}|,;])((?:~\/|\/(?!\/))[^\s"'`<>()[\]{}|]+?\.(?:png|jpe?g|webp|gif|bmp|tiff))(?=$|[\s"'`<>()[\]{}|,:;!?]|\.(?=$|[\s"'`<>()[\]{}|,:;!?]))/gi;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const SHELL_NAMES = new Set(["zsh", "bash", "sh", "fish", "nu", "pwsh", "dash", "ksh", "shell"]);
 
@@ -53,7 +53,7 @@ export function extractInlineImages(text, homeDir = "") {
   IMAGE_PATH_RE.lastIndex = 0;
   let m;
   while ((m = IMAGE_PATH_RE.exec(text)) !== null) {
-    let raw = m[0];
+    let raw = m[1];
     if (raw.startsWith("~/") && homeDir) raw = `${homeDir}${raw.slice(1)}`;
     if (seen.has(raw)) continue;
     seen.add(raw);

@@ -618,6 +618,7 @@ export default class Chats extends View {
       this.listFocus.focus();
       cx.notify();
     } else if (c === "refresh") {
+      this.failedImages.clear();
       this.reloadIndex(cx, true);
     } else if (c === "next") {
       this.stepPeer(1, cx);
