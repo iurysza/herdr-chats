@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld });`,
 );
 fn(exportsObj);
 
@@ -17,6 +17,7 @@ const {
   pidOfParticipant,
   normalizeProgram,
   isExternalBot,
+  botIconFor,
   probePidFromHcInfo,
   participantMatchesLive,
   pairIdFor,
@@ -156,6 +157,11 @@ assert.equal(harnessGlyph("pi").text, "π");
 assert.deepEqual(harnessGlyph("grokbot"), { text: "G", tone: "ansi6" });
 assert.deepEqual(harnessGlyph("grokbot:hal"), { text: "HA", tone: "ansi6" });
 assert.deepEqual(harnessGlyph("grokbot:seek-deep"), { text: "SD", tone: "ansi6" });
+assert.equal(botIconFor("grokbot"), "mods/chats/icons/grokbot.png");
+assert.equal(botIconFor("grokbot:hal"), null);
+assert.equal(botIconFor("pi"), null);
+assert.equal(botIconFor(null), null);
+assert.equal(fs.existsSync(path.join(__dirname, "icons/grokbot.png")), true);
 
 // 5b. probePidFromHcInfo distinguishes direct-exec agents (fg === pid) from exited plain shells.
 assert.equal(

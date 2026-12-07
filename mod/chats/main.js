@@ -29,6 +29,7 @@ import {
   JUMP_KEY,
   SEEN_KEY,
   addressOfParticipant,
+  botIconFor,
   chordHeld,
   dayBounds,
   formatBytes,
@@ -94,6 +95,17 @@ function programBadge(t, font, programKey, programObj, size = 16, radius = 4) {
       .rounded(radius)
       .bg(alpha(t.foreground, "0c"))
       .child(icon);
+  }
+  const botIcon = botIconFor(programKey, MOD);
+  if (botIcon) {
+    return h_flex()
+      .size(size)
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .rounded(radius)
+      .overflow_hidden()
+      .child(image(botIcon).size(size));
   }
   const g = harnessGlyph(programKey);
   const toneColor = t[g.tone] ?? t.muted;

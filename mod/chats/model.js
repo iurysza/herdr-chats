@@ -101,6 +101,12 @@ export function isExternalBot(storedAgent) {
   return Boolean(prog && (prog === "grokbot" || prog.startsWith("grokbot:")));
 }
 
+export function botIconFor(programKey, modDir = "mods/chats") {
+  if (typeof programKey !== "string") return null;
+  if (programKey.trim().toLowerCase() === "grokbot") return `${modDir}/icons/grokbot.png`;
+  return null;
+}
+
 /**
  * Extract live foreground agent PID from `hc get --json` output:
  * - positive integer: agent running as a child of a shell (fg !== pid)
