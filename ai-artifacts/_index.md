@@ -6,7 +6,7 @@ description: Start here to understand Herdr Chats's domain language, transparent
 
 Herdr Chats captures agent-to-agent `hc send` and `hc put` calls without slowing down `hc` and renders live 1:1 threads inside Herdr App. Start with the [domain language](./CONTEXT.md) when terms such as *Participant ID*, *Pair ID*, *Instance isolation* or *Synthetic put* need exact definitions.
 
-Use the [runtime architecture](./architecture.md) to trace the boundary between the POSIX shell shim (`bin/hc`), the detached metadata logger (`bin/log-hc.mjs`), the locked JSONL store (`lib/store.mjs`) and the GPUI viewer (`mod/chats/`).
+Use the [runtime architecture](./architecture.md) to trace the boundary between the POSIX shell shim (`bin/hc`), the foreground metadata logger (`bin/log-hc.mjs`), the locked JSONL store (`lib/store.mjs`) and the GPUI viewer (`mod/chats/`).
 
 ## Suggested routes
 

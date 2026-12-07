@@ -1,5 +1,5 @@
 ---
-description: Source-backed runtime architecture of Herdr Chats: hc PATH shim, detached logger, locked JSONL store, instance isolation and GPUI mod.
+description: Source-backed runtime architecture of Herdr Chats: hc PATH shim, foreground logger, locked JSONL store, instance isolation and GPUI mod.
 ---
 
 # Herdr Chats architecture
@@ -12,7 +12,7 @@ Herdr Chats splits event capture (`bin/hc`, `bin/log-hc.mjs`, `lib/store.mjs`) f
 flowchart TB
   subgraph Capture["Shell capture path"]
     HcShim["bin/hc<br/>POSIX shell wrapper"]
-    Logger["bin/log-hc.mjs<br/>detached Bun/Node script"]
+    Logger["bin/log-hc.mjs<br/>foreground Bun/Node script"]
     StoreLib["lib/store.mjs<br/>arg parser, lockfile, JSONL + index.json"]
   end
 
@@ -42,7 +42,7 @@ flowchart TB
 
 1. Binary discovery checks `HERDR_CHATS_REAL_HC`, then `~/.local/bin/hc`, then `~/.local/share/herdr-core/current/Contents/MacOS/herdr-core`, then scans `PATH` while skipping its own directory.
 2. Fast path detects the first non-flag argument in pure shell. Any subcommand other than `send` or `put` (or any call with `HERDR_CHATS_DISABLE=1`) immediately runs `exec "$REAL_HC" "$@"`.
-3. Capture path runs `"$REAL_HC" "$@"` first, preserves its exact exit code and triggers `bin/log-hc.mjs` only on exit `0`.
+3. Capture path runs `"$REAL_HC" "$@"` first, preserves its exact exit code and runs `bin/log-hc.mjs` in the foreground only on exit `0` (about 35 ms). It is not detached: Antigravity (`agy`) kills the whole process group when a command exits, which lost every detached log. `HERDR_CHATS_ASYNC=1` opts back into detached logging.
 4. Symlink resolution uses `readlink` on `$0` so symlinking `~/.local/share/herdr-chats/bin/hc -> <repo>/bin/hc` locates `bin/log-hc.mjs` reliably.
 5. `bin/log-hc.mjs` invokes `realHc get --json` with `HERDR_CHATS_DISABLE=1` and a 1500 ms timeout to resolve sender (`HC_TERMINAL_ID`) and target metadata without re-entering the shim.
 

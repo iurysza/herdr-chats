@@ -1,7 +1,9 @@
 #!/bin/sh
 # Fast transparent PATH shim for hc (herdr-core).
 # Pass-through subcommands avoid subshells and exec the real binary immediately.
-# `send` and `put` detach logging after real hc exits 0 so callers wait ~0 ms extra.
+# `send` and `put` log after real hc exits 0. Logging runs in the foreground by default: some harnesses
+# (Antigravity's agy) kill the whole process group when a command exits, which killed a detached logger
+# before it wrote anything. HERDR_CHATS_ASYNC=1 opts back into detached logging.
 
 REAL_HC="${HERDR_CHATS_REAL_HC:-}"
 if [ -z "$REAL_HC" ]; then
@@ -67,10 +69,11 @@ if [ "$RC" -eq 0 ]; then
       RUNNER="node"
     fi
     if [ -n "$RUNNER" ]; then
-      if [ "${HERDR_CHATS_SYNC:-0}" = "1" ]; then
-        "$RUNNER" "$LOG_SCRIPT" "$REAL_HC" "$@" </dev/null >/dev/null 2>&1 || true
-      else
+      # HERDR_CHATS_SYNC=1 (old opt-in) is now the default and still forces foreground logging.
+      if [ "${HERDR_CHATS_ASYNC:-0}" = "1" ] && [ "${HERDR_CHATS_SYNC:-0}" != "1" ]; then
         ("$RUNNER" "$LOG_SCRIPT" "$REAL_HC" "$@" </dev/null >/dev/null 2>&1 &)
+      else
+        "$RUNNER" "$LOG_SCRIPT" "$REAL_HC" "$@" </dev/null >/dev/null 2>&1 || true
       fi
     fi
   fi

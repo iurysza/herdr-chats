@@ -25,18 +25,18 @@ When a lead agent delegates work to specialist agents over `hc send` and `hc put
 flowchart LR
   Agent["Agent runs hc send / hc put"] --> Shim["bin/hc PATH shim"]
   Shim -->|"exec immediately for other subcommands"| RealHC["Real hc binary"]
-  Shim -->|"on exit 0, detached"| Logger["bin/log-hc.mjs<br/>hc get --json metadata"]
+  Shim -->|"on exit 0, foreground"| Logger["bin/log-hc.mjs<br/>hc get --json metadata"]
   Logger --> Store["~/.local/state/herdr-chats/<br/>index.json + threads/*.jsonl"]
   Store -->|"watchFolder"| Mod["mod/chats/main.js<br/>Live 1:1 thread view"]
 ```
 
 - Non-message `hc` commands (`ls`, `get`, `status`, etc.) bypass logging with zero subshells and `exec` straight into the real `hc` binary.
-- Successful `hc send` and `hc put` calls spawn `bin/log-hc.mjs` detached in the background (via `bun` or `node`) so callers wait roughly 0 ms extra.
+- Successful `hc send` and `hc put` calls run `bin/log-hc.mjs` (via `bun` or `node`) in the foreground before the shim exits. This adds a short wait to `send` and `put` only. It is not detached because some harnesses, such as Antigravity (`agy`), kill the whole process group when a command exits, which killed a background logger before it wrote anything. Logger failures never change the exit code of `hc`.
 - Participants are scoped by foreground agent process (`address@pid`). Restarting a new agent or dropping back to a plain shell in the same terminal pane never inherits an older agent's chats.
 - `hc put` file transfers within 15 seconds attach directly to the following message from the same sender, and inline local image paths render as clickable thumbnails.
 - Clickable deep links (`herdr-chat://<from>/<to>` or `~/.local/state/herdr-chats/threads/<id>.jsonl`) jump straight to the matching thread through `mod/chats/link.js`.
 
-Environment overrides: `HERDR_CHATS_DISABLE=1` bypasses logging, `HERDR_CHATS_REAL_HC=/path/to/hc` pins the real `hc` binary, `HERDR_CHATS_DIR=/path` moves the store and `HERDR_CHATS_SYNC=1` forces synchronous logging for tests.
+Environment overrides: `HERDR_CHATS_DISABLE=1` bypasses logging, `HERDR_CHATS_REAL_HC=/path/to/hc` pins the real `hc` binary, `HERDR_CHATS_DIR=/path` moves the store, `HERDR_CHATS_ASYNC=1` opts back into detached logging, and `HERDR_CHATS_SYNC=1` (the old opt-in) still forces synchronous logging.
 
 ## Install
 

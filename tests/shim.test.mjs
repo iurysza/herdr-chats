@@ -116,7 +116,6 @@ exit 0
       ...process.env,
       HERDR_CHATS_REAL_HC: fakeHc,
       HERDR_CHATS_DIR: storeDir,
-      HERDR_CHATS_SYNC: "1",
       HC_TERMINAL_ID: "t12",
     };
 
@@ -153,6 +152,22 @@ exit 0
     assert.equal(idx.agents["t12@512"].name, "Lead Agent");
     assert.equal(idx.agents["t14@614"].name, "Diff Reviewer");
     assert.equal(idx.agents["t14@614"].program, "claude");
+
+    // Logging is synchronous by default: the line above was read with no wait, and a caller that kills its
+    // process group on exit (agy) can't lose it. The legacy HERDR_CHATS_SYNC=1 still logs synchronously.
+    const rLegacy = spawnSync(shim, ["send", "t14", "legacy sync"], { encoding: "utf8", env: { ...env, HERDR_CHATS_SYNC: "1" } });
+    assert.equal(rLegacy.status, 0);
+    assert.equal(readIndex(storeDir).threads["t12@512--t14@614"].count, 2);
+
+    // A logger that fails never changes the exit code or output of hc send.
+    const rBroken = spawnSync(shim, ["send", "t14", "no logger"], { encoding: "utf8", env: { ...env, HERDR_CHATS_DIR: "/dev/null/nope" } });
+    assert.equal(rBroken.status, 0);
+    assert.equal(rBroken.stdout.trim(), "REAL:send t14 no logger");
+
+    // HERDR_CHATS_ASYNC=1 opts into detached logging; the send itself still succeeds at once.
+    const rAsync = spawnSync(shim, ["send", "t14", "async"], { encoding: "utf8", env: { ...env, HERDR_CHATS_ASYNC: "1" } });
+    assert.equal(rAsync.status, 0);
+    assert.equal(rAsync.stdout.trim(), "REAL:send t14 async");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
