@@ -787,12 +787,8 @@ export function computerSections(index, liveMap = new Map(), seenMap = {}, { fil
   for (const f of FILTERS) counts[f.id] = all.filter((r) => rowMatchesFilter(r, f.id)).length;
   const keep = (r) => rowMatchesFilter(r, filter);
   const localPairs = local.filter((r) => !r.external && keep(r));
-  // Keep pairs where both sides are live above partially-exited pairs.
-  localPairs.sort((x, y) => {
-    const xBothLive = x.me?.live && !x.peer?.exited ? 1 : 0;
-    const yBothLive = y.me?.live && !y.peer?.exited ? 1 : 0;
-    return (yBothLive - xBothLive) || (y.lastAt - x.lastAt);
-  });
+  // Always sort newest-first by lastAt so recent chats never sink below older live pairs.
+  localPairs.sort((x, y) => y.lastAt - x.lastAt);
   return {
     filter,
     counts,

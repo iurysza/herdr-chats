@@ -712,7 +712,7 @@ assert.equal(focusCalls, 1);
   assert.deepEqual(U.defaultPeerLanding([byAddr.get("t2x0")]), { showList: true, threadId: null });
   assert.deepEqual(U.defaultPeerLanding([byAddr.get("grokbot")]), { showList: false, threadId: "grokbot--t28c@66430" });
 
-  // LOCAL PAIRS in My Computer sorts both-live pairs above partially-closed pairs.
+  // LOCAL PAIRS in My Computer sorts strictly newest-first by lastAt (recent chats never sink below older live pairs).
   const mixIdx = parseIndex(JSON.stringify({
     version: 1,
     updatedAt: 9000,
@@ -731,7 +731,7 @@ assert.equal(focusCalls, 1);
     ["t2", { address: "t2", name: "LivePeer", title: "LivePeer", status: "working", isAgent: true, fgPid: 20, programKey: "claude" }],
   ]);
   const mixSecs = U.computerSections(mixIdx, mixLive, {}, { now: 10_000 });
-  assert.deepEqual(mixSecs.local.map((r) => r.threadId), ["t1@10--t2@20", "t1@10--t3"]);
+  assert.deepEqual(mixSecs.local.map((r) => r.threadId), ["t1@10--t3", "t1@10--t2@20"]);
 
   // Structured message block parser: headings, unordered bullets, ordered lists, and paragraphs.
   const sampleReport = [
