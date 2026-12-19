@@ -7,6 +7,11 @@ SHIM_DIR="$HOME/.local/share/herdr-chats/bin"
 
 mkdir -p "$SHIM_DIR" "$APP_HOME/mods/chats"
 ln -sf "$ROOT/bin/hc" "$SHIM_DIR/hc"
+# Loggers sit beside the shim so hooks can call them by a stable path. They import ../lib, which
+# Node resolves from the real file, so symlinks are enough.
+for f in log-hc.mjs log-grokbot.mjs log-talkto.mjs; do
+  ln -sf "$ROOT/bin/$f" "$SHIM_DIR/$f"
+done
 rsync -a --delete --exclude gpui-kit.d.ts --exclude jsconfig.json "$ROOT/mod/chats/" "$APP_HOME/mods/chats/"
 
 herdr-app check "$APP_HOME/mods/chats"

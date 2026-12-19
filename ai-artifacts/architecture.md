@@ -14,22 +14,29 @@ flowchart TB
     HcShim["bin/hc<br/>POSIX shell wrapper"]
     Logger["bin/log-hc.mjs<br/>foreground Bun/Node script"]
     StoreLib["lib/store.mjs<br/>arg parser, lockfile, JSONL + index.json"]
+    TalkTo["bin/log-talkto.mjs + lib/talkto.mjs<br/>stdin payload from a harness hook"]
+    Events["lib/events.mjs<br/>canonical event shape, stable IDs"]
   end
 
   Disk["~/.local/state/herdr-chats/<br/>index.json + threads/*.jsonl"]
 
   subgraph Viewer["Herdr App GPUI mod"]
     Main["mod/chats/main.js<br/>watchFolder, fgPid probe, LRU image cache"]
-    Model["mod/chats/model.js<br/>Pure JS: parseIndex, parseThread, peersForAgent"]
+    Model["mod/chats/model.js<br/>Pure JS: parseIndex, parseThread, peersForAgent,<br/>computerSections, parseRemoteThread, provenanceRows"]
+    Unified["mod/chats/unified.js<br/>Scope bar, My Computer list, remote transcript, inspector"]
     Link["mod/chats/link.js<br/>handleLink -> chats.jump + t3-tabs.chats-open"]
     Focus["mod/chats/panel-focus.js<br/>t3.panelFocus handshake"]
   end
 
   HcShim -->|"on exit 0"| Logger
   Logger --> StoreLib
+  TalkTo --> StoreLib
+  StoreLib --> Events
   StoreLib --> Disk
   Disk -->|"watchFolder"| Main
   Main --> Model
+  Main --> Unified
+  Unified --> Model
   Main --> Focus
   Link --> Model
 ```
@@ -72,8 +79,26 @@ Terminal addresses (`t12`, `t14`) survive after an agent exits to `zsh` or a new
 - `mod/chats/link.js` handles Cmd-click on `herdr-chat://<from>/<to>` URLs and `~/.local/state/herdr-chats/threads/<id>.jsonl` paths by writing `chats.jump` and calling `run("t3-tabs.chats-open", {})`.
 - Herdr Inbox's `t3-inbox` reads `index.json` and `chats.seen` to display unread peer badges on Inbox cards.
 
+The store also holds two things added for the unified view:
+
+- `events/YYYY-MM-DD.jsonl`: the canonical append-only log, one file per UTC day (`lib/events.mjs`). Every writer appends here: the `hc` shim (`hc:` IDs), the bot bridge (`gb:`) and the TalkTo logger (`tt:`, `tt-held:`, `tt-wake:`, `tt-confirm:`, `tt-rename:`). Each event carries `transport` (`hc`, `grokbot-webhook`, `talkto`) and `boundary` (`ext->local`, `local->ext`, `local<->local`). `events/.ids` lists the stable IDs already written, so a TalkTo payload delivered twice is logged once. Text is clipped to 4000 characters.
+- `talkto/<serverId>/directory.json`: what has been learned about one TalkTo server (its name, participants, conversations, and which participant IDs are this Mac's own).
+
+`index.json` and `threads/*.jsonl` are projections of the log. A local 1:1 thread keeps its pair ID and its `a` / `b` fields. A remote thread has `type: "dm" | "channel"`, no `a` / `b`, and the ID `tt-<server8>-dm-<conversationId>` or `tt-<server8>-ch-<conversationId>`; its thread file holds `message` lines plus the `wake` and `confirm` receipts that name them. Readers that only know 1:1 threads (Herdr Inbox's `t3-inbox/chats.js`) skip entries without `a` / `b`.
+
+## TalkTo capture
+
+Herdr Chats never talks to TalkTo. `bin/log-talkto.mjs` reads one JSON payload on stdin from a harness hook and hands it to `lib/talkto.mjs`:
+
+- `{ event: "notice", text, local }`: the text the TalkTo plugin submitted to a session. `parseNotice` reads it in the plugin's own format (`pi/core/notice.ts`): numbered headings, the `messageId … · conversationId …` line, held channel summaries and rename lines. A heading only counts when its number follows the previous one and the ID line comes right after it, so a message body cannot forge another message. Each message becomes a `message` event and, when `local` names a terminal, a `wake` receipt.
+- `{ event: "tool_result", toolName, input, outputText, local }`: a TalkTo tool's answer. `send_message` is logged as `local->ext` through the calling terminal, `read_messages` backfills history without wakes, `confirm_message` becomes a `confirm` receipt, and every answer feeds the directory.
+
+A participant counts as local once something proves it: it was the recipient of a notice, the `self` of a context, the result of `register_participant`, or the sender of a `send_message` made here. The logger does no network, stores no credentials, prints nothing and always exits 0.
+
 ## Failure paths and limits
 
+- A wake receipt means "the plugin delivered this message to that session". Whether the agent acted on it is not known, and messages nobody on this Mac received or read are not in the log at all.
+- A notice names a sender but not its participant ID. Until a tool result teaches the directory that ID, the event stores the name only.
 - If neither `bun` nor `node` is on `PATH`, the shim still succeeds and silently skips logging.
 - If `hc get --json` fails or times out, `log-hc.mjs` falls back to raw terminal addresses so messages are still recorded.
 - `scripts/install.sh` copies `mod/chats/` with `rsync` (excluding `gpui-kit.d.ts` and `jsconfig.json`) so local SVGs always resolve even on Herdr App builds that do not load SVGs through symlinks.
@@ -81,7 +106,7 @@ Terminal addresses (`t12`, `t14`) survive after an agent exits to `zsh` or a new
 ## Verification loop
 
 ```sh
-node --test tests/shim.test.mjs
+node --test tests/*.test.mjs
 node mod/chats/check-chats.cjs
 herdr-app check ~/.config/herdr-app/mods/chats
 ```

@@ -63,8 +63,18 @@ export function extractInlineImages(text, homeDir = "") {
   return out;
 }
 
+/** A TalkTo DM or channel projected into the index (no a/b pair). Absent `type` means a local 1:1 thread. */
+export function isRemoteThread(thread) {
+  return Boolean(thread && (thread.type === "dm" || thread.type === "channel"));
+}
+
+/** Remote thread IDs are `tt-<server8>-dm-<conversationId>` or `tt-<server8>-ch-<conversationId>`. */
+export function isRemoteThreadId(id) {
+  return /^tt-[A-Za-z0-9]+-(?:dm|ch)-./.test(String(id || ""));
+}
+
 export function parseIndex(raw) {
-  const empty = { version: 1, updatedAt: 0, agents: {}, threads: {}, byAddress: new Map() };
+  const empty = { version: 1, updatedAt: 0, agents: {}, threads: {}, byAddress: new Map(), remoteThreads: [], channels: [], dms: [] };
   if (!raw || typeof raw !== "string") return empty;
   try {
     const parsed = JSON.parse(raw);
@@ -77,19 +87,27 @@ export function parseIndex(raw) {
       if (!list) { list = []; byAddress.set(addr, list); }
       list.push(thread);
     };
+    const remoteThreads = [];
     for (const thread of Object.values(threads)) {
-      if (!thread || !thread.a || !thread.b) continue;
+      if (!thread) continue;
+      // Remote DMs and channels have no a/b pair: index them apart so 1:1 peer lookups never see them.
+      if (isRemoteThread(thread)) { remoteThreads.push(thread); continue; }
+      if (!thread.a || !thread.b) continue;
       const aAddr = thread.aAddress || addressOfParticipant(thread.a);
       const bAddr = thread.bAddress || addressOfParticipant(thread.b);
       addAddr(aAddr, thread);
       if (bAddr !== aAddr) addAddr(bAddr, thread);
     }
+    remoteThreads.sort((x, y) => (Number(y.lastAt) || 0) - (Number(x.lastAt) || 0));
     return {
       version: 1,
       updatedAt: Number(parsed.updatedAt) || 0,
       agents: parsed.agents && typeof parsed.agents === "object" ? parsed.agents : {},
       threads,
       byAddress,
+      remoteThreads,
+      channels: remoteThreads.filter((t) => t.type === "channel"),
+      dms: remoteThreads.filter((t) => t.type === "dm"),
     };
   } catch {
     return empty;
@@ -226,6 +244,48 @@ export function isHumanParticipant(id, addr = null) {
   return !a || a === "human";
 }
 
+/** One 1:1 thread seen from one side (`isA`): who the peer is, whether it is still live, and unread state. */
+export function buildPeer(index, thread, isA, liveMap = new Map(), seenMap = {}) {
+  const aAddr = thread.aAddress || addressOfParticipant(thread.a);
+  const bAddr = thread.bAddress || addressOfParticipant(thread.b);
+  const myId = isA ? thread.a : thread.b;
+  const peerId = isA ? thread.b : thread.a;
+  const peerAddr = isA ? bAddr : aAddr;
+  const storedMe = index.agents?.[myId] || null;
+  const livePeer = liveMap.get(peerAddr) || null;
+  const storedPeer = index.agents?.[peerId] || null;
+  const external = isExternalBot(storedPeer);
+  const peerAlive = !external && Boolean(livePeer) && participantMatchesLive(peerId, storedPeer, livePeer);
+  const status = external ? "external" : peerAlive ? (livePeer.status || "idle") : "exited";
+  const name = peerAlive
+    ? (livePeer.title || livePeer.name || storedPeer?.name || peerAddr)
+    : (storedPeer?.name || peerAddr);
+  const program = peerAlive
+    ? (livePeer.programKey || storedPeer?.program || null)
+    : (storedPeer?.program || null);
+  const seenAt = Number(seenMap?.[thread.id]) || 0;
+  const unread = Boolean(thread.lastAt && (thread.lastFrom === peerId || addressOfParticipant(thread.lastFrom) === peerAddr) && thread.lastAt > seenAt);
+  return {
+    threadId: thread.id,
+    myId,
+    myStoredName: storedMe?.name || null,
+    myStoredProgram: storedMe?.program || null,
+    peerId,
+    peerAddress: peerAddr,
+    peerName: name,
+    peerProgram: program,
+    peerProgramObj: peerAlive ? (livePeer?.program || null) : null,
+    status,
+    external,
+    exited: status === "exited",
+    count: Number(thread.count) || 0,
+    lastAt: Number(thread.lastAt) || 0,
+    lastFrom: thread.lastFrom || null,
+    lastPreview: thread.lastPreview || "",
+    unread,
+  };
+}
+
 export function peersForAgent(index, address, liveMap = new Map(), seenMap = {}) {
   if (!index || !address || isHumanParticipant(address)) return [];
   const liveMe = liveMap.get(address) || null;
@@ -235,7 +295,7 @@ export function peersForAgent(index, address, liveMap = new Map(), seenMap = {})
   const list = index.byAddress instanceof Map
     ? (index.byAddress.get(address) || [])
     : Object.values(index.threads || {}).filter((t) => {
-        if (!t) return false;
+        if (!t || isRemoteThread(t) || !t.a || !t.b) return false;
         const aAddr = t.aAddress || addressOfParticipant(t.a);
         const bAddr = t.bAddress || addressOfParticipant(t.b);
         return aAddr === address || bAddr === address;
@@ -243,51 +303,16 @@ export function peersForAgent(index, address, liveMap = new Map(), seenMap = {})
 
   const peers = [];
   for (const thread of list) {
+    if (isRemoteThread(thread)) continue;
     const aAddr = thread.aAddress || addressOfParticipant(thread.a);
     const bAddr = thread.bAddress || addressOfParticipant(thread.b);
     // Agent-to-agent comms only: skip direct human threads.
     if (isHumanParticipant(thread.a, aAddr) || isHumanParticipant(thread.b, bAddr)) continue;
     const isA = aAddr === address;
     const myId = isA ? thread.a : thread.b;
-    const peerId = isA ? thread.b : thread.a;
-    const peerAddr = isA ? bAddr : aAddr;
-
     const storedMe = index.agents?.[myId] || null;
     if (liveMe && !participantMatchesLive(myId, storedMe, liveMe)) continue;
-
-    const livePeer = liveMap.get(peerAddr) || null;
-    const storedPeer = index.agents?.[peerId] || null;
-    const external = isExternalBot(storedPeer);
-    const peerAlive = !external && Boolean(livePeer) && participantMatchesLive(peerId, storedPeer, livePeer);
-    const status = external ? "external" : peerAlive ? (livePeer.status || "idle") : "exited";
-    const name = peerAlive
-      ? (livePeer.title || livePeer.name || storedPeer?.name || peerAddr)
-      : (storedPeer?.name || peerAddr);
-    const program = peerAlive
-      ? (livePeer.programKey || storedPeer?.program || null)
-      : (storedPeer?.program || null);
-    const seenAt = Number(seenMap?.[thread.id]) || 0;
-    const unread = Boolean(thread.lastAt && (thread.lastFrom === peerId || addressOfParticipant(thread.lastFrom) === peerAddr) && thread.lastAt > seenAt);
-
-    peers.push({
-      threadId: thread.id,
-      myId,
-      myStoredName: storedMe?.name || null,
-      myStoredProgram: storedMe?.program || null,
-      peerId,
-      peerAddress: peerAddr,
-      peerName: name,
-      peerProgram: program,
-      peerProgramObj: peerAlive ? (livePeer?.program || null) : null,
-      status,
-      external,
-      exited: status === "exited",
-      count: Number(thread.count) || 0,
-      lastAt: Number(thread.lastAt) || 0,
-      lastFrom: thread.lastFrom || null,
-      lastPreview: thread.lastPreview || "",
-      unread,
-    });
+    peers.push(buildPeer(index, thread, isA, liveMap, seenMap));
   }
   peers.sort((a, b) => (b.lastAt - a.lastAt) || (a.peerName < b.peerName ? -1 : a.peerName > b.peerName ? 1 : 0));
   return peers;
@@ -300,7 +325,7 @@ export function chatSummaryForAgent(index, address, seenMap = {}, liveMe = null)
   const list = index.byAddress instanceof Map
     ? (index.byAddress.get(address) || [])
     : Object.values(index.threads || {}).filter((t) => {
-        if (!t) return false;
+        if (!t || isRemoteThread(t) || !t.a || !t.b) return false;
         const aAddr = t.aAddress || addressOfParticipant(t.a);
         const bAddr = t.bAddress || addressOfParticipant(t.b);
         return aAddr === address || bAddr === address;
@@ -312,6 +337,7 @@ export function chatSummaryForAgent(index, address, seenMap = {}, liveMe = null)
   let latestAt = -1;
 
   for (const thread of list) {
+    if (isRemoteThread(thread)) continue;
     const aAddr = thread.aAddress || addressOfParticipant(thread.a);
     const bAddr = thread.bAddress || addressOfParticipant(thread.b);
     if (isHumanParticipant(thread.a, aAddr) || isHumanParticipant(thread.b, bAddr)) continue;
@@ -408,4 +434,371 @@ export function harnessGlyph(programKey) {
 /** True when a key event carries ⌃, ⌥ or ⌘: a chord for the keymap, not one of Chats' bare-letter actions. Shift is allowed. */
 export function chordHeld(modifiers) {
   return Boolean(modifiers && (modifiers.control || modifiers.alt || modifiers.platform));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Unified view: scope, filters, remote threads, receipts and provenance
+// ---------------------------------------------------------------------------------------------
+
+export const SCOPE_TERMINAL = "terminal";
+export const SCOPE_COMPUTER = "computer";
+export const SCOPES = [
+  { id: SCOPE_TERMINAL, label: "This terminal" },
+  { id: SCOPE_COMPUTER, label: "My Computer" },
+];
+export const FILTERS = [
+  { id: "all", label: "All" },
+  { id: "external", label: "External" },
+  { id: "local", label: "Local" },
+  { id: "woke", label: "Woke me" },
+];
+/** Bot threads whose bridge terminal is gone stay listed this long, and at most this many per bot. */
+const BOT_RECENT_MS = 14 * 86_400_000;
+const BOT_STALE_KEEP = 3;
+
+/** The scope shown until the person picks one: the focused agent's peers when it has any, else the whole Mac. */
+export function defaultScope(hasFocusedAgent, peerCount) {
+  return hasFocusedAgent && peerCount > 0 ? SCOPE_TERMINAL : SCOPE_COMPUTER;
+}
+
+export function otherScope(scope) {
+  return scope === SCOPE_COMPUTER ? SCOPE_TERMINAL : SCOPE_COMPUTER;
+}
+
+export function nextFilter(filter, delta = 1) {
+  const at = Math.max(0, FILTERS.findIndex((f) => f.id === filter));
+  return FILTERS[(at + delta + FILTERS.length) % FILTERS.length].id;
+}
+
+/** "ext->local" -> "ext→local", "local<->local" -> "local↔local". */
+export function boundaryLabel(boundary) {
+  return String(boundary || "").replace("<->", "↔").replace("->", "→");
+}
+
+const shortId = (id) => {
+  const s = String(id || "");
+  return s.length > 10 ? `${s.slice(0, 8)}…` : s;
+};
+
+/** One remote thread as a list row. */
+export function remoteRow(thread, seenMap = {}) {
+  const channel = thread.type === "channel";
+  const title = channel
+    ? (thread.conversationName || `#${shortId(thread.conversationId)}`)
+    : (thread.peerName || thread.members?.find((m) => m?.name)?.name || "Direct chat");
+  const outbound = thread.boundary === "local->ext";
+  const lastAt = Number(thread.lastAt) || 0;
+  const wake = thread.lastWake && (thread.lastWake.address || thread.lastWake.by)
+    ? {
+        address: thread.lastWake.address || addressOfParticipant(thread.lastWake.by),
+        name: thread.lastWake.byName || null,
+        at: Number(thread.lastWake.at) || 0,
+      }
+    : null;
+  const preview = thread.lastPreview || "";
+  return {
+    threadId: thread.id,
+    kind: channel ? "channel" : "dm",
+    title,
+    actorName: channel ? null : title,
+    agentType: channel ? null : (thread.peerAgentType || thread.members?.find((m) => m?.agentType)?.agentType || null),
+    serverName: thread.serverName || null,
+    memberCount: Array.isArray(thread.members) ? thread.members.length : 0,
+    preview: channel && thread.lastFromName && preview ? `${thread.lastFromName}: ${preview}` : preview,
+    count: Number(thread.count) || 0,
+    lastAt,
+    boundary: thread.boundary || "ext->local",
+    transport: "talkto",
+    external: true,
+    wake,
+    via: thread.lastVia?.address || null,
+    unread: Boolean(lastAt && !outbound && lastAt > (Number(seenMap?.[thread.id]) || 0)),
+  };
+}
+
+/**
+ * Local 1:1 threads worth listing machine-wide. Agent-to-agent threads need a live participant;
+ * threads with an external bot count as remote and also stay while recent.
+ */
+export function localRows(index, liveMap = new Map(), seenMap = {}, { focusAddress = null, now = Date.now() } = {}) {
+  const rows = [];
+  for (const thread of Object.values(index?.threads || {})) {
+    if (!thread || isRemoteThread(thread) || !thread.a || !thread.b) continue;
+    const aAddr = thread.aAddress || addressOfParticipant(thread.a);
+    const bAddr = thread.bAddress || addressOfParticipant(thread.b);
+    if (isHumanParticipant(thread.a, aAddr) || isHumanParticipant(thread.b, bAddr)) continue;
+    const storedA = index.agents?.[thread.a] || null;
+    const storedB = index.agents?.[thread.b] || null;
+    const aBot = isExternalBot(storedA);
+    const bBot = isExternalBot(storedB);
+    const aLive = !aBot && participantMatchesLive(thread.a, storedA, liveMap.get(aAddr) || null);
+    const bLive = !bBot && participantMatchesLive(thread.b, storedB, liveMap.get(bAddr) || null);
+    const external = aBot || bBot;
+    const lastAt = Number(thread.lastAt) || 0;
+    if (!aLive && !bLive && !(external && now - lastAt < BOT_RECENT_MS)) continue;
+
+    // Viewpoint: the local side of a bot thread, else the focused terminal, else whichever side is live.
+    const meIsA = external ? !aBot : focusAddress === bAddr ? false : focusAddress === aAddr ? true : aLive || !bLive;
+    const peer = buildPeer(index, thread, meIsA, liveMap, {});
+    const myAddr = meIsA ? aAddr : bAddr;
+    const liveMe = (meIsA ? aLive : bLive) ? liveMap.get(myAddr) : null;
+    const me = {
+      address: myAddr,
+      name: liveMe?.title || liveMe?.name || peer.myStoredName || myAddr,
+      programKey: liveMe?.programKey || peer.myStoredProgram || null,
+      program: liveMe?.program || null,
+      live: Boolean(liveMe),
+    };
+    const fromBot = external && (thread.lastFrom === peer.peerId);
+    rows.push({
+      threadId: thread.id,
+      kind: "local",
+      title: external ? peer.peerName : `${me.name} ↔ ${peer.peerName}`,
+      actorName: external ? peer.peerName : null,
+      agentType: null,
+      serverName: null,
+      preview: thread.lastPreview || "",
+      count: Number(thread.count) || 0,
+      lastAt,
+      boundary: external ? (fromBot ? "ext->local" : "local->ext") : "local<->local",
+      transport: external ? "grokbot-webhook" : "hc",
+      external,
+      wake: null,
+      via: external ? myAddr : null,
+      // A bot thread whose bridge terminal has exited: history only.
+      stale: external && !me.live,
+      unread: Boolean(lastAt && lastAt > (Number(seenMap?.[thread.id]) || 0) && (!external || fromBot)),
+      me,
+      peer,
+    });
+  }
+  rows.sort((x, y) => y.lastAt - x.lastAt);
+  return rows;
+}
+
+const FILTER_TESTS = {
+  all: () => true,
+  external: (r) => r.external,
+  local: (r) => !r.external,
+  woke: (r) => Boolean(r.wake),
+};
+
+export function rowMatchesFilter(row, filter) {
+  return (FILTER_TESTS[filter] || FILTER_TESTS.all)(row);
+}
+
+/** Remote DMs and bot threads grouped by the remote actor, discovered by name, newest first. */
+export function groupByActor(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = String(row.actorName || row.title || row.threadId).trim().toLowerCase();
+    let g = groups.get(key);
+    if (!g) {
+      g = { key, name: row.actorName || row.title, agentType: null, rows: [], lastAt: 0, unread: false };
+      groups.set(key, g);
+    }
+    g.rows.push(row);
+    g.agentType = g.agentType || row.agentType || null;
+    g.lastAt = Math.max(g.lastAt, row.lastAt);
+    g.unread = g.unread || row.unread;
+  }
+  const out = [...groups.values()];
+  for (const g of out) g.rows.sort((x, y) => y.lastAt - x.lastAt);
+  out.sort((x, y) => y.lastAt - x.lastAt);
+  return out;
+}
+
+/**
+ * The "My Computer" list: CHANNELS, REMOTE (DMs and bot threads grouped by actor) and LOCAL,
+ * after the filter. `counts` are per filter, before filtering, for the filter bar.
+ */
+export function computerSections(index, liveMap = new Map(), seenMap = {}, { filter = "all", focusAddress = null, now = Date.now() } = {}) {
+  const remote = (index?.remoteThreads || []).map((t) => remoteRow(t, seenMap));
+  // A bot gets a new thread for every bridge session: keep the live ones and only the newest few dead ones.
+  const staleSeen = new Map();
+  const local = localRows(index, liveMap, seenMap, { focusAddress, now }).filter((r) => {
+    if (!r.stale) return true;
+    const key = String(r.actorName || r.title).toLowerCase();
+    const n = (staleSeen.get(key) || 0) + 1;
+    staleSeen.set(key, n);
+    return n <= BOT_STALE_KEEP;
+  });
+  const all = [...remote, ...local];
+  const counts = {};
+  for (const f of FILTERS) counts[f.id] = all.filter((r) => rowMatchesFilter(r, f.id)).length;
+  const keep = (r) => rowMatchesFilter(r, filter);
+  return {
+    filter,
+    counts,
+    channels: remote.filter((r) => r.kind === "channel" && keep(r)),
+    remote: groupByActor([...remote.filter((r) => r.kind === "dm"), ...local.filter((r) => r.external)].filter(keep)),
+    local: local.filter((r) => !r.external && keep(r)),
+  };
+}
+
+/** The rows a cursor can land on, in the order they are drawn. LOCAL contributes only while open. */
+export function flattenSections(sections, localOpen = false) {
+  if (!sections) return [];
+  return [
+    ...sections.channels,
+    ...sections.remote.flatMap((g) => g.rows),
+    ...(localOpen || sections.filter === "local" ? sections.local : []),
+  ];
+}
+
+export function wakeLabel(wake) {
+  const where = wake?.address || addressOfParticipant(wake?.by) || "a terminal";
+  const name = wake?.name && wake.name !== where ? ` · ${wake.name}` : "";
+  return `woke ${where}${name}`;
+}
+
+/**
+ * Parse a remote thread file: messages oldest first, each with the wake and confirm receipts that
+ * name it. A message first logged as a one-line summary is replaced by its full text when that arrives.
+ */
+export function parseRemoteThread(raw) {
+  if (!raw || typeof raw !== "string") return [];
+  const byKey = new Map();
+  const receipts = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let obj;
+    try { obj = JSON.parse(trimmed); } catch { continue; }
+    if (!obj || typeof obj !== "object") continue;
+    if (obj.kind === "wake" || obj.kind === "confirm") { receipts.push(obj); continue; }
+    if (obj.kind !== "message") continue;
+    const key = obj.messageId || obj.id;
+    const prev = byKey.get(key);
+    if (prev && !prev.partial && obj.partial) continue;
+    byKey.set(key, obj);
+  }
+  const messages = [...byKey.values()].map((m) => {
+    const outbound = m.boundary === "local->ext";
+    return {
+      ...m,
+      remote: true,
+      outbound,
+      via: outbound && m.local?.address ? { address: m.local.address, name: m.local.name || null } : null,
+      wakes: [],
+      confirms: [],
+      attachments: [],
+    };
+  });
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  for (const r of receipts) {
+    const target = byId.get(r.receipt?.of);
+    if (!target) continue;
+    if (r.kind === "wake") {
+      const base = {
+        id: r.id,
+        at: Number(r.observedAt) || Number(r.ts) || 0,
+        by: r.receipt?.by || null,
+        address: r.local?.address || addressOfParticipant(r.receipt?.by) || null,
+        name: r.receipt?.byName || r.local?.name || null,
+        result: r.receipt?.result || null,
+      };
+      const wake = { ...base, label: wakeLabel(base) };
+      if (!target.wakes.some((w) => w.id === wake.id)) target.wakes.push(wake);
+    } else {
+      target.confirms.push({ id: r.id, at: Number(r.ts) || 0, by: r.receipt?.by || null, name: r.receipt?.byName || r.fromName || null });
+    }
+  }
+  messages.sort((x, y) => ((x.ts || 0) - (y.ts || 0)) || ((x.sequence || 0) - (y.sequence || 0)));
+  return messages;
+}
+
+/** The terminal ⌘↵ jumps to for a remote thread: the last one woken by it, or the last one that spoke in it. */
+export function threadJumpAddress(thread, messages = []) {
+  let best = null;
+  for (const m of messages) {
+    for (const w of m.wakes || []) if (w.address && (!best || w.at >= best.at)) best = { address: w.address, at: w.at };
+    if (m.via?.address && (!best || (m.ts || 0) >= best.at)) best = { address: m.via.address, at: m.ts || 0 };
+  }
+  return best?.address || thread?.lastWake?.address || thread?.lastVia?.address || null;
+}
+
+const MENTION_RE = /@[A-Za-z0-9][A-Za-z0-9_.-]*/g;
+
+/**
+ * Split a message body for drawing: plain runs of lines stay one block, and a line holding an
+ * @mention becomes words so the mention can be tinted. `self` marks a mention of one of `selfNames`.
+ */
+export function mentionBlocks(text, selfNames = []) {
+  const body = typeof text === "string" ? text : "";
+  if (!body.includes("@")) return [{ text: body, parts: null }];
+  const mine = new Set(selfNames.filter(Boolean).map((n) => String(n).toLowerCase()));
+  const blocks = [];
+  let plain = [];
+  const flush = () => { if (plain.length) { blocks.push({ text: plain.join("\n"), parts: null }); plain = []; } };
+  for (const line of body.split("\n")) {
+    MENTION_RE.lastIndex = 0;
+    if (!MENTION_RE.test(line)) { plain.push(line); continue; }
+    flush();
+    const parts = [];
+    for (const word of line.split(/\s+/).filter(Boolean)) {
+      MENTION_RE.lastIndex = 0;
+      const m = MENTION_RE.exec(word);
+      if (!m || m.index !== 0) { parts.push({ text: word, mention: false, self: false }); continue; }
+      const name = m[0].replace(/[.]+$/, "");
+      parts.push({ text: name, mention: true, self: mine.has(name.slice(1).toLowerCase()) });
+      const rest = word.slice(name.length);
+      if (rest) parts.push({ text: rest, mention: false, self: false, glue: true });
+    }
+    blocks.push({ text: line, parts });
+  }
+  flush();
+  return blocks;
+}
+
+/** UTC day file an event was appended to: `events/YYYY-MM-DD.jsonl` under the store. */
+export function rawEventFile(storeDir, message) {
+  const at = Number(message?.observedAt) || Number(message?.ts) || 0;
+  if (!at) return null;
+  return `${storeDir}/events/${new Date(at).toISOString().slice(0, 10)}.jsonl`;
+}
+
+const joinDot = (...parts) => parts.filter((p) => p !== null && p !== undefined && String(p) !== "").join(" · ");
+
+/** Key-value provenance of one message, remote or local, for the inspector. */
+export function provenanceRows(message, thread, index = null) {
+  if (!message) return [];
+  if (message.remote === true || isRemoteThread(thread)) {
+    const channel = thread?.type === "channel";
+    const to = channel
+      ? (thread?.conversationName || message.toName || message.to)
+      : message.outbound
+        ? joinDot(thread?.peerName || message.toName, message.to || thread?.peerId)
+        : joinDot(thread?.selfName || message.toName, message.to || thread?.selfId);
+    return [
+      { label: "transport", value: message.transport || "talkto" },
+      { label: "boundary", value: boundaryLabel(message.boundary) },
+      { label: "server", value: joinDot(thread?.serverName, message.serverId || thread?.serverId) },
+      { label: "conversation", value: joinDot(channel ? "channel" : "dm", thread?.conversationName, message.conversationId || thread?.conversationId) },
+      { label: "sequence", value: message.sequence === null || message.sequence === undefined ? "—" : String(message.sequence) },
+      { label: "messageId", value: message.messageId || "—" },
+      { label: "from", value: joinDot(message.fromName, message.fromAgentType, message.from) || "—" },
+      { label: "to", value: to || "—" },
+      ...(message.via ? [{ label: "via terminal", value: joinDot(message.via.address, message.via.name), terminal: message.via.address }] : []),
+      ...(message.wakes?.length
+        ? message.wakes.map((w) => ({ label: "woke terminal", value: joinDot(w.address, w.name, w.by, formatClock(w.at)), terminal: w.address }))
+        : [{ label: "woke terminal", value: message.outbound ? "—" : (message.partial ? "none (held summary)" : "none recorded") }]),
+      ...(message.confirms?.length ? [{ label: "confirmed by", value: message.confirms.map((c) => c.name || c.by).join(", ") }] : []),
+      ...(message.isUrgent ? [{ label: "priority", value: "urgent" }] : []),
+      ...(message.partial ? [{ label: "body", value: "first line only (held channel summary)" }] : []),
+      { label: "event", value: message.id || "—" },
+    ];
+  }
+  const fromBot = isExternalBot(index?.agents?.[message.from]) || isExternalBot({ program: message.fromProgram });
+  const toBot = isExternalBot(index?.agents?.[message.to]) || isExternalBot({ program: message.toProgram });
+  const transport = toBot ? "grokbot-webhook" : "hc";
+  return [
+    { label: "transport", value: transport },
+    { label: "boundary", value: boundaryLabel(fromBot ? "ext->local" : toBot ? "local->ext" : "local<->local") },
+    { label: "conversation", value: joinDot("local", thread?.id) },
+    { label: "kind", value: message.kind || "message" },
+    { label: "from", value: joinDot(message.fromName, message.fromProgram, message.from) || "—", terminal: fromBot ? null : (message.fromAddress || null) },
+    { label: "to", value: joinDot(message.toName, message.toProgram, message.to) || "—", terminal: toBot ? null : (message.toAddress || null) },
+    { label: "event", value: message.id ? `${transport === "hc" ? "hc" : "gb"}:${message.id}` : "—" },
+  ];
 }

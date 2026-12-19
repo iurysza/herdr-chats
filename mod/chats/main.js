@@ -1,5 +1,7 @@
-// Herdr Chats: fast, read-only 1:1 agent-to-agent thread viewer for herdr-t3's right panel.
-// Reads ~/.local/state/herdr-chats/ (written by the transparent hc PATH shim).
+// Herdr Chats: fast, read-only viewer for agent conversations, in herdr-t3's right panel.
+// Two scopes: "This terminal" (the focused agent's 1:1 hc threads) and "My Computer" (everything
+// that crossed or stayed inside this Mac: TalkTo channels and DMs, bot threads, live local pairs).
+// Reads ~/.local/state/herdr-chats/ (written by the hc PATH shim and the passive TalkTo logger).
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Popup, ScrollHandle } from "gpui-base";
 import {
@@ -24,14 +26,28 @@ import {
   window as appWindow,
 } from "herdr";
 import { askPanelFocus, slotInFront, watchPanelFocus } from "./panel-focus.js";
+import * as U from "./unified.js";
 import {
   DEFAULT_MSG_WINDOW,
   JUMP_KEY,
+  SCOPE_COMPUTER,
+  SCOPE_TERMINAL,
   SEEN_KEY,
   addressOfParticipant,
   botIconFor,
   chordHeld,
+  computerSections,
   dayBounds,
+  defaultScope,
+  flattenSections,
+  isRemoteThread,
+  isRemoteThreadId,
+  localRows,
+  nextFilter,
+  otherScope,
+  parseRemoteThread,
+  remoteRow,
+  threadJumpAddress,
   formatBytes,
   formatClock,
   formatDayFast,
@@ -118,6 +134,9 @@ function programBadge(t, font, programKey, programObj, size = 16, radius = 4) {
     .bg(alpha(toneColor, "1f"))
     .child(withMono(font, div().text_size(size <= 16 ? 9.5 : 10.5).font_semibold().text_color(toneColor).child(g.text)));
 }
+
+/** What unified.js needs from this file to draw in the same visual language. */
+const KIT = { MOD, alpha, withMono, keycap, programBadge };
 
 function isSyntheticPutMessage(m, atts) {
   if (!atts.length) return false;
@@ -219,6 +238,20 @@ export default class Chats extends View {
     this.cacheSerial = 0;
     this.listFocus = cx.focus_handle();
     this.scroll = ScrollHandle.new();
+
+    // Unified view. `scope` stays null (automatic) until the person picks one.
+    this.scope = null;
+    this.filter = "all";
+    this.localOpen = false;
+    this.cursorId = null; // row under the keyboard cursor in the My Computer list
+    this.openId = null; // thread open from the My Computer list
+    this.selMsgId = null; // selected message in a remote thread (null: the newest)
+    this.inspecting = false;
+    this.pendingScrollEnd = false;
+    this.listScroll = ScrollHandle.new();
+    this.listRowIndex = new Map();
+    this.msgRowIndex = new Map();
+    this.visibleMsgIds = [];
     this.asyncCx = null;
 
     if (checking()) return;
@@ -284,6 +317,7 @@ export default class Chats extends View {
     try { this.folderWatch?.cancel(); } catch { /* ignore */ }
     try { this.listFocus?.release(); } catch { /* ignore */ }
     try { this.scroll?.release(); } catch { /* ignore */ }
+    try { this.listScroll?.release(); } catch { /* ignore */ }
     if (!checking()) {
       await sh('for f in "$1"/"$2"-*; do [ ! -f "$f" ] || rm -f "$f"; done', [`${appHome()}/${IMAGE_CACHE}`, this.cacheId]).catch(() => {});
     }
@@ -464,6 +498,13 @@ export default class Chats extends View {
         this.jumpPeerAddress = jump.peer || null;
         this.showAll = false;
         this.msgWindow = DEFAULT_MSG_WINDOW;
+        this.inspecting = false;
+        this.selMsgId = null;
+        // A remote thread only exists machine-wide; a local one opens beside its terminal as before.
+        const remote = isRemoteThread(this.index?.threads?.[jump.threadId]) || isRemoteThreadId(jump.threadId);
+        this.scope = remote ? SCOPE_COMPUTER : null;
+        this.openId = remote ? jump.threadId : null;
+        if (remote) { this.cursorId = jump.threadId; this.pendingScrollEnd = true; }
       }
       return true;
     }
@@ -513,6 +554,16 @@ export default class Chats extends View {
       const live = liveTerminalMap(this.fgPids);
       const seen = shared(SEEN_KEY) ?? {};
       const peers = this.lastAgent ? peersForAgent(this.index, this.lastAgent, live, seen) : [];
+
+      if (this.scopeFor(peers.length) === SCOPE_COMPUTER) {
+        if (this.openId) {
+          const switched = this.openId !== this.loadedThreadId;
+          this.selectedThreadId = this.openId;
+          if (idxChanged || switched || forceThreadRefresh) await this.refreshThreadFromDisk(this.openId, cx);
+        }
+        if (idxChanged) cx.notify();
+        return;
+      }
 
       if (peers.length === 0) {
         if (this.selectedThreadId !== null || this.messages.length > 0) {
@@ -580,7 +631,8 @@ export default class Chats extends View {
         return;
       }
 
-      const parsed = parseThread(rawThread, home());
+      const remote = isRemoteThread(this.index?.threads?.[threadId]) || isRemoteThreadId(threadId);
+      const parsed = remote ? parseRemoteThread(rawThread) : parseThread(rawThread, home());
       this.putThreadCache(threadId, { raw: rawThread, messages: parsed });
       this.messages = parsed;
       this.loadedThreadId = threadId;
@@ -595,7 +647,129 @@ export default class Chats extends View {
     }
   }
 
+  /** The scope in effect: the person's pick, else This terminal when the focused agent has peers. */
+  scopeFor(peerCount) {
+    return this.scope ?? defaultScope(Boolean(this.lastAgent), peerCount);
+  }
+
+  currentScope() {
+    const live = liveTerminalMap(this.fgPids);
+    const peers = this.lastAgent ? peersForAgent(this.index, this.lastAgent, live, shared(SEEN_KEY) ?? {}) : [];
+    return this.scopeFor(peers.length);
+  }
+
+  setScope(scope, cx) {
+    if (scope === this.currentScope() && this.scope !== null) return;
+    this.scope = scope;
+    this.openId = null;
+    this.inspecting = false;
+    this.selMsgId = null;
+    this.showAll = false;
+    this.selectedThreadId = null;
+    this.hot = null;
+    cx.notify();
+    this.runAsync(cx, (acx) => this.reloadIndex(acx, false));
+  }
+
+  setFilter(filter, cx) {
+    this.scope = SCOPE_COMPUTER;
+    this.filter = filter;
+    cx.notify();
+  }
+
+  toggleLocal(cx) {
+    this.localOpen = !this.localOpen;
+    cx.notify();
+  }
+
+  /** The My Computer list as drawn now: sections, and the rows the cursor can reach. */
+  computerRows() {
+    const live = liveTerminalMap(this.fgPids);
+    const sections = computerSections(this.index, live, shared(SEEN_KEY) ?? {}, { filter: this.filter, focusAddress: this.lastAgent });
+    return { sections, flat: flattenSections(sections, this.localOpen) };
+  }
+
+  moveCursor(delta, cx) {
+    const { flat } = this.computerRows();
+    if (!flat.length) return;
+    const at = flat.findIndex((r) => r.threadId === this.cursorId);
+    const next = flat[Math.min(flat.length - 1, Math.max(0, (at < 0 ? 0 : at) + delta))];
+    this.cursorId = next.threadId;
+    const child = this.listRowIndex.get(next.threadId);
+    if (child !== undefined) this.listScroll.scroll_to_item(child);
+    cx.notify();
+  }
+
+  openThread(threadId, cx) {
+    if (!threadId) return;
+    this.scope = SCOPE_COMPUTER;
+    this.openId = threadId;
+    this.cursorId = threadId;
+    this.inspecting = false;
+    this.selMsgId = null;
+    this.pendingScrollEnd = true;
+    this.selectThread(threadId, cx);
+  }
+
+  closeThread(cx) {
+    this.openId = null;
+    this.inspecting = false;
+    this.selMsgId = null;
+    this.selectedThreadId = null;
+    this.hot = null;
+    cx.notify();
+  }
+
+  selectMessage(id, cx) {
+    this.selMsgId = id;
+    cx.notify();
+  }
+
+  moveMessage(delta, cx) {
+    const ids = this.visibleMsgIds;
+    if (!ids.length) return;
+    const at = this.selMsgId ? ids.indexOf(this.selMsgId) : ids.length - 1;
+    const next = ids[Math.min(ids.length - 1, Math.max(0, (at < 0 ? ids.length - 1 : at) + delta))];
+    this.selMsgId = next;
+    const child = this.msgRowIndex.get(next);
+    if (child !== undefined) this.scroll.scroll_to_item(child);
+    cx.notify();
+  }
+
+  closeInspector(cx) {
+    this.inspecting = false;
+    cx.notify();
+  }
+
+  jumpTo(address, cx) {
+    if (!address) return;
+    this.hot = null;
+    run("agent.focus", { terminal: address });
+    cx.notify();
+  }
+
+  /** Load a thread the render pass wants shown, from cache when it can. */
+  ensureLoaded(threadId, cx) {
+    if (!threadId || threadId === this.loadedThreadId || threadId === this.loadingThreadId || checking()) return;
+    const cached = this.threadCache.get(threadId);
+    this.selectedThreadId = threadId;
+    this.jumpPeerAddress = null;
+    if (cached) {
+      this.messages = cached.messages;
+      this.loadedThreadId = threadId;
+      this.queueImageCache(cached.messages, cx);
+    } else {
+      this.loadingThreadId = threadId;
+      cx.spawn((acx) => this.refreshThreadFromDisk(threadId, acx));
+    }
+  }
+
   stepPeer(delta, cx) {
+    if (this.currentScope() === SCOPE_COMPUTER) {
+      this.moveCursor(delta, cx);
+      if (this.openId && this.cursorId !== this.openId) this.openThread(this.cursorId, cx);
+      return;
+    }
     const live = liveTerminalMap(this.fgPids);
     const peers = this.lastAgent ? peersForAgent(this.index, this.lastAgent, live, shared(SEEN_KEY) ?? {}) : [];
     if (peers.length <= 1) return;
@@ -625,19 +799,64 @@ export default class Chats extends View {
     } else if (c === "prev") {
       this.stepPeer(-1, cx);
     } else if (c === "all") {
+      if (this.currentScope() === SCOPE_COMPUTER) return;
       this.showAll = !this.showAll;
       cx.notify();
+    } else if (c === "scope") {
+      this.setScope(otherScope(this.currentScope()), cx);
     }
   }
 
-  onKey(e, cx, activePeer) {
+  /**
+   * `ui` is what this render pass drew: `{ scope, mode: "list" | "remote" | "local" | "peers", jump, cursorJump }`.
+   * `activePeer` is the 1:1 peer on screen, in either scope.
+   */
+  onKey(e, cx, activePeer, ui) {
     const k = String(e.key || "").toLowerCase();
+    const computer = ui.scope === SCOPE_COMPUTER;
+    // ⌘↵ jumps to the terminal behind what is selected.
+    if (e.keystroke === "cmd-enter") {
+      const target = ui.mode === "list" ? ui.cursorJump : ui.jump;
+      if (target) this.jumpTo(target, cx);
+      cx.stop_propagation();
+      return;
+    }
     // Single-letter actions only on a bare key: ⌘A, ⌃⌥P and the like belong to the keymap, not to Chats.
     if (k !== "escape" && chordHeld(e.modifiers)) return;
+    const done = () => cx.stop_propagation();
     if (k === "escape") {
-      this.leavePanel();
-      cx.stop_propagation();
-    } else if (k === "a") {
+      // Esc backs out one level at a time: inspector, open thread, then the panel.
+      if (this.inspecting) this.closeInspector(cx);
+      else if (computer && this.openId) this.closeThread(cx);
+      else this.leavePanel();
+      return done();
+    }
+    if (k === "s" || k === "m" || k === "tab") {
+      this.setScope(otherScope(ui.scope), cx);
+      return done();
+    }
+    if (k === "i" && (ui.mode === "remote" || ui.mode === "local" || (ui.mode === "peers" && !this.showAll)) && this.messages.length > 0) {
+      this.inspecting = !this.inspecting;
+      cx.notify();
+      return done();
+    }
+    if (this.inspecting) return;
+    const step = k === "down" || k === "j" ? 1 : k === "up" || k === "k" ? -1 : 0;
+    if (ui.mode === "list") {
+      if (step) this.moveCursor(step, cx);
+      else if (k === "enter" || k === "space") this.openThread(this.cursorId, cx);
+      else if (k === "f") this.setFilter(nextFilter(this.filter, e.modifiers?.shift ? -1 : 1), cx);
+      else if (k === "l") this.toggleLocal(cx);
+      else return;
+      return done();
+    }
+    if (ui.mode === "remote") {
+      if (!step) return;
+      this.moveMessage(step, cx);
+      return done();
+    }
+    if (k === "a" && computer) return;
+    if (k === "a") {
       this.showAll = !this.showAll;
       cx.notify();
       cx.stop_propagation();
@@ -1336,58 +1555,6 @@ export default class Chats extends View {
       );
   }
 
-  renderFooter(t, font, peerCount) {
-    const hasPeers = peerCount > 0;
-    return h_flex()
-      .flex_none()
-      .w_full()
-      .h(30)
-      .px(12)
-      .gap(10)
-      .items_center()
-      .overflow_x_hidden()
-      .bg(t.chrome)
-      .border_t_1()
-      .border_color(t.border)
-      .when(hasPeers, (el) =>
-        el
-          .child(
-            h_flex()
-              .flex_none()
-              .gap(4)
-              .items_center()
-              .child(keycap("p", t, font))
-              .child(div().text_size(11).text_color(t.dim).child("peek")),
-          )
-          .child(
-            h_flex()
-              .flex_none()
-              .gap(4)
-              .items_center()
-              .child(keycap("f", t, font))
-              .child(div().text_size(11).text_color(t.dim).child("focus")),
-          ),
-      )
-      .when(peerCount > 1, (el) =>
-        el.child(
-          h_flex()
-            .flex_none()
-            .gap(4)
-            .items_center()
-            .child(keycap("a", t, font))
-            .child(div().text_size(11).text_color(t.dim).child("all")),
-        ),
-      )
-      .child(
-        h_flex()
-          .flex_none()
-          .gap(4)
-          .items_center()
-          .child(keycap("esc", t, font))
-          .child(div().text_size(11).text_color(t.dim).child("terminal")),
-      );
-  }
-
   render(cx) {
     const t = theme();
     const font = settings()?.font_family ?? "JetBrains Mono";
@@ -1418,30 +1585,74 @@ export default class Chats extends View {
       : null;
 
     const peers = me ? peersForAgent(this.index, me.address, live, seen) : [];
-    const activePeer =
-      peers.find((p) => p.threadId === this.selectedThreadId) ||
-      (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
-      peers[0] ||
-      null;
+    const scope = this.scopeFor(peers.length);
+    const computer = scope === SCOPE_COMPUTER;
+
+    // My Computer: the list, or the thread opened from it.
+    let sections = null;
+    let openRow = null;
+    let openThread = null;
+    let cursorJump = null;
+    if (computer) {
+      sections = computerSections(this.index, live, seen, { filter: this.filter, focusAddress: this.lastAgent });
+      const flat = flattenSections(sections, this.localOpen);
+      if (!flat.some((r) => r.threadId === this.cursorId)) this.cursorId = flat[0]?.threadId ?? null;
+      const cursorRow = flat.find((r) => r.threadId === this.cursorId) || null;
+      const cursorAddr = cursorRow ? (cursorRow.kind === "local" ? (cursorRow.external ? cursorRow.me.address : cursorRow.peer.peerAddress) : (cursorRow.wake?.address || cursorRow.via)) : null;
+      cursorJump = cursorAddr && live.has(cursorAddr) ? cursorAddr : null;
+      if (this.openId) {
+        openThread = this.index?.threads?.[this.openId] || null;
+        openRow = isRemoteThread(openThread)
+          ? remoteRow(openThread, seen)
+          : (localRows(this.index, live, seen, { focusAddress: this.lastAgent }).find((r) => r.threadId === this.openId) || null);
+        // The thread is gone (index rewritten, or its last live side exited): fall back to the list.
+        if (!openRow && this.lastRawIdx) this.openId = null;
+      }
+    }
+    const remoteOpen = Boolean(openRow && openRow.kind !== "local");
+    const localOpen = Boolean(openRow && openRow.kind === "local");
+
+    const activePeer = computer
+      ? (localOpen ? openRow.peer : null)
+      : (peers.find((p) => p.threadId === this.selectedThreadId) ||
+        (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
+        peers[0] ||
+        null);
     if (!checking() && activePeer && !activePeer.exited && !activePeer.external && activePeer.peerAddress !== "human") {
       this.probeFgPid(activePeer.peerAddress, cx, false);
     }
 
-    if (activePeer && activePeer.threadId !== this.loadedThreadId && activePeer.threadId !== this.loadingThreadId && !checking()) {
-      const cached = this.threadCache.get(activePeer.threadId);
-      if (cached) {
-        this.selectedThreadId = activePeer.threadId;
-        this.jumpPeerAddress = null;
-        this.messages = cached.messages;
-        this.loadedThreadId = activePeer.threadId;
-        this.queueImageCache(cached.messages, cx);
-      } else {
-        this.selectedThreadId = activePeer.threadId;
-        this.jumpPeerAddress = null;
-        this.loadingThreadId = activePeer.threadId;
-        cx.spawn((cx) => this.refreshThreadFromDisk(activePeer.threadId, cx));
-      }
+    const shownThreadId = computer ? (openRow ? this.openId : null) : (activePeer?.threadId ?? null);
+    this.ensureLoaded(shownThreadId, cx);
+    const loaded = Boolean(shownThreadId) && this.loadedThreadId === shownThreadId;
+    const messages = loaded ? this.messages : [];
+
+    const jumpAddr = remoteOpen ? threadJumpAddress(openThread, messages) : null;
+    const jump = jumpAddr ? { address: jumpAddr, live: live.has(jumpAddr) } : null;
+    const mode = !computer ? "peers" : remoteOpen ? "remote" : localOpen ? "local" : "list";
+    const ui = { scope, mode, jump: jump?.live ? jump.address : null, cursorJump };
+
+    if (this.inspecting && (messages.length === 0 || mode === "list" || (mode === "peers" && this.showAll))) this.inspecting = false;
+    const inspected = this.inspecting
+      ? (messages.find((m) => m.id === this.selMsgId) || messages[messages.length - 1])
+      : null;
+    const inspectedThread = inspected ? (this.index?.threads?.[shownThreadId] || null) : null;
+
+    if (remoteOpen && this.pendingScrollEnd && messages.length > 0) {
+      // Open a transcript at its newest message. Day rules and the "earlier" button sit before it, so aim past the end.
+      this.pendingScrollEnd = false;
+      this.scroll.scroll_to_item(messages.length + 64);
     }
+
+    let hints;
+    let note = null;
+    if (inspected) hints = [["i", "close"], ["esc", "back"]];
+    else if (mode === "list") hints = [["↑↓", "move"], ["↵", "open"], ["f", "filter"], ["s", "scope"]];
+    else if (mode === "remote") {
+      note = "Read-only";
+      hints = [["↑↓", "select"], ["i", "inspect"], ...(jump?.live ? [["⌘↵", jump.address]] : []), ["esc", "back"]];
+    } else if (mode === "local") hints = [...(activePeer && !activePeer.exited && !activePeer.external ? [["p", "peek"], ["f", "focus"]] : []), ["i", "inspect"], ["esc", "back"]];
+    else hints = [...(peers.length > 0 ? [["p", "peek"], ["f", "focus"]] : []), ...(peers.length > 1 ? [["a", "all"]] : []), ["s", "scope"], ["esc", "terminal"]];
 
     return v_flex()
       .id("chats-root")
@@ -1450,7 +1661,7 @@ export default class Chats extends View {
       .key_context("chats")
       .track_focus(this.listFocus)
       .on_mouse_down("left", () => this.listFocus.focus())
-      .on_key_down((e, cx) => this.onKey(e, cx, activePeer))
+      .on_key_down((e, cx) => this.onKey(e, cx, activePeer, ui))
       .when(overlay, (el) =>
         el.child(
           h_flex()
@@ -1477,17 +1688,42 @@ export default class Chats extends View {
             ),
         ),
       )
-      .when(Boolean(me && peers.length > 0), (el) =>
+      .child(U.scopeBar(this, t, font, KIT, scope, me && !me.isShell ? me.name : null))
+      // This terminal: today's 1:1 view, unchanged.
+      .when(!computer && Boolean(me && peers.length > 0), (el) =>
         el
           .child(this.renderPeerStrip(t, font, peers, activePeer?.threadId))
           .when(this.showAll, (inner) => inner.child(this.renderAllList(t, font, peers)))
-          .when(!this.showAll && Boolean(activePeer), (inner) =>
+          .when(!this.showAll && Boolean(activePeer) && !inspected, (inner) =>
             inner
               .child(this.renderPairHeader(t, font, me, activePeer))
               .child(this.renderMessages(t, font, me, activePeer, live)),
-          ),
+          )
+          .when(!this.showAll && Boolean(inspected), (inner) => inner.child(U.inspector(this, t, font, KIT, inspected, inspectedThread, live))),
       )
-      .when(!me || peers.length === 0, (el) => el.child(this.renderEmpty(t, me?.isShell ? null : (me?.name || null), Boolean(me?.isShell))))
-      .child(this.renderFooter(t, font, peers.length));
+      .when(!computer && (!me || peers.length === 0), (el) => el.child(this.renderEmpty(t, me?.isShell ? null : (me?.name || null), Boolean(me?.isShell))))
+      // My Computer.
+      .when(mode === "list", (el) => {
+        const any = sections.channels.length + sections.remote.length + sections.local.length > 0;
+        return el
+          .child(U.filterBar(this, t, font, KIT, sections))
+          .child(any ? U.computerList(this, t, font, KIT, sections, this.localOpen) : U.computerEmpty(t, KIT, this.filter));
+      })
+      .when(remoteOpen, (el) =>
+        el
+          .child(U.remoteHeader(this, t, font, KIT, openRow, openThread, jump))
+          .child(inspected ? U.inspector(this, t, font, KIT, inspected, inspectedThread, live) : U.remoteStream(this, t, font, KIT, openThread, messages, live)),
+      )
+      .when(localOpen, (el) =>
+        el
+          .child(U.localBackBar(this, t, font, KIT, openRow))
+          .when(!inspected, (inner) =>
+            inner
+              .child(this.renderPairHeader(t, font, openRow.me, openRow.peer))
+              .child(this.renderMessages(t, font, openRow.me, openRow.peer, live)),
+          )
+          .when(Boolean(inspected), (inner) => inner.child(U.inspector(this, t, font, KIT, inspected, inspectedThread, live))),
+      )
+      .child(U.footer(t, font, KIT, hints, note));
   }
 }

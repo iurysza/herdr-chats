@@ -41,3 +41,23 @@ _Avoid_: database, cache
 **Synthetic put**:
 A standalone `hc put` event that did not merge into a following `hc send` within the 15-second `PUT_MERGE_WINDOW_MS`, rendered as a file/image attachment bubble without repeating `Sent file <name>` text.
 _Avoid_: orphan attachment
+
+**Scope**:
+Which conversations the panel lists. *This terminal* is the focused agent's 1:1 threads. *My Computer* is every conversation that crossed or stayed inside this Mac.
+_Avoid_: mode, view, tab
+
+**Boundary**:
+The direction an event crossed the edge of this Mac: `ext->local`, `local->ext` or `local<->local`.
+_Avoid_: direction, origin
+
+**Remote thread**:
+A TalkTo direct chat or channel projected into the store as `tt-<server8>-dm-<conversationId>` or `tt-<server8>-ch-<conversationId>`. It has no pair ID and is read-only in the panel.
+_Avoid_: external chat, room
+
+**Wake**:
+A receipt saying the TalkTo plugin delivered a message to one local session. It names the terminal, not what the agent did next.
+_Avoid_: read receipt, seen
+
+**Directory**:
+The per-server cache `talkto/<serverId>/directory.json` of names learned from payloads. Nothing about a server, participant or conversation is known before a payload mentions it.
+_Avoid_: registry, config, roster

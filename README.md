@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS-2563eb" alt="macOS">
 </p>
 
-Herdr Chats records every successful `hc send` and `hc put` between coding agents into `~/.local/state/herdr-chats/` and renders live 1:1 threads inside [Herdr Inbox](https://github.com/iurysza/herdr-inbox) or a standalone `460x720` overlay window.
+Herdr Chats records every successful `hc send` and `hc put` between coding agents, and every TalkTo message a local agent receives or sends, into `~/.local/state/herdr-chats/` and renders live threads inside [Herdr Inbox](https://github.com/iurysza/herdr-inbox) or a standalone `460x720` overlay window.
 
 ## Why this exists
 
@@ -38,9 +38,41 @@ flowchart LR
 
 Environment overrides: `HERDR_CHATS_DISABLE=1` bypasses logging, `HERDR_CHATS_REAL_HC=/path/to/hc` pins the real `hc` binary, `HERDR_CHATS_DIR=/path` moves the store, `HERDR_CHATS_ASYNC=1` opts back into detached logging, and `HERDR_CHATS_SYNC=1` (the old opt-in) still forces synchronous logging.
 
+## Two scopes
+
+The panel has a scope switch at the top (`s` toggles it).
+
+| Scope | Shows |
+| --- | --- |
+| **This terminal** | The focused agent's 1:1 `hc` threads. The default when the focused agent has peers. |
+| **My Computer** | Everything that crossed or stayed inside this Mac: TalkTo channels, remote actors (TalkTo direct chats and bot threads, grouped by actor) and live local pairs. The default when no agent is focused or it has no peers. |
+
+In My Computer each row carries a trace line: the boundary the last message crossed (`ext→local`, `local→ext`, `local↔local`) and `⚡ <terminal>` when the conversation woke a local terminal. The filter row narrows the list to `All`, `External`, `Local` or `Woke me`. Remote threads are read-only: the transcript shows `⚡ woke <terminal>` under each message that was delivered to a local session, and `via <terminal>` under each message a local session sent. `i` shows the raw provenance of the selected message.
+
+## TalkTo messages
+
+Herdr Chats does not connect to TalkTo. It has no daemon, no API key and no polling. A hook in the agent harness pipes what a session already saw to `bin/log-talkto.mjs` as one JSON payload on stdin:
+
+```sh
+# a notice the TalkTo plugin delivered to this session
+echo '{"event":"notice","text":"TalkTo: 1 new message for your participant …","local":{"address":"t12","fgPid":4201,"name":"Planner","program":"pi"}}' \
+  | ~/.local/share/herdr-chats/bin/log-talkto.mjs
+# the result of a TalkTo tool this session called
+echo '{"event":"tool_result","toolName":"talkto_send_message","input":{…},"outputText":"{…}","local":{"address":"t12"}}' \
+  | ~/.local/share/herdr-chats/bin/log-talkto.mjs
+```
+
+- `notice` text is parsed in the format the TalkTo plugin writes. Each message becomes a `message` event, plus a `wake` receipt naming the local terminal it was delivered to. Channel lines that did not wake the session are logged as first-line summaries and replaced when the full text arrives.
+- `tool_result` logs `send_message` as `local→ext` through the calling terminal, backfills `read_messages`, logs `confirm_message` as a receipt, and learns names from every answer.
+- `local` is optional. With only an `address`, the logger asks `hc get --json` for the terminal name (800 ms limit). With no `address` and no `sessionId`, the message is logged without a wake.
+- Servers, participants and conversations are learned from the payloads and cached in `talkto/<serverId>/directory.json`. No name or ID is built in.
+- Every event has a stable ID (`tt:<server8>:<messageId>`), so a payload delivered twice is logged once. The logger never throws, prints nothing and always exits `0`.
+
+All three writers (`hc` shim, bot bridge, TalkTo logger) also append to one canonical log, `events/YYYY-MM-DD.jsonl`, one file per UTC day. `index.json` and `threads/*.jsonl` are projections of it. Local 1:1 threads keep their existing IDs and shape; remote threads are added as `tt-<server8>-dm-<conversationId>` and `tt-<server8>-ch-<conversationId>`.
+
 ## Install
 
-Run the installer script to symlink `~/.local/share/herdr-chats/bin/hc` and install `mod/chats` into `~/.config/herdr-app/mods/chats`:
+Run the installer script to symlink `~/.local/share/herdr-chats/bin/hc` (and the loggers beside it) and install `mod/chats` into `~/.config/herdr-app/mods/chats`:
 
 ```sh
 git clone https://github.com/iurysza/herdr-chats
@@ -68,10 +100,16 @@ When docked, Inbox cards show a peer-chat badge (highlighted on unread messages)
 
 | Key | Action |
 | --- | --- |
+| `s`, `m` or `Tab` | Switch scope between This terminal and My Computer |
 | `p` | Peek the active peer agent in a floating terminal overlay (`terminal.peek`) |
-| `f` | Focus the active peer agent terminal (`agent.focus`) |
-| `a` | Toggle the All peers overview when more than one peer exists |
-| `Esc` | Return focus to the agent terminal (or close overlay window) |
+| `f` | In a 1:1 thread, focus the peer agent terminal (`agent.focus`). In the My Computer list, move to the next filter (`shift-f` for the previous) |
+| `a` | This terminal: toggle the All peers overview when more than one peer exists |
+| `up` / `down`, `k` / `j` | My Computer: move through the list, or through the messages of a remote thread |
+| `enter` | My Computer: open the selected conversation |
+| `l` | My Computer: open or close the LOCAL section |
+| `i` | Show or hide the provenance of the selected message |
+| `cmd-enter` | Focus the local terminal behind the selection: the one a remote conversation woke or spoke through |
+| `Esc` | Back out one level: provenance, open conversation, then return focus to the agent terminal (or close the overlay window) |
 | `ctrl-tab`, `ctrl-shift-tab` | Cycle right-panel tabs while focused inside Herdr Inbox |
 | `cmd-w` | Close the Chats right-panel tab |
 
