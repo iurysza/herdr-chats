@@ -14,6 +14,7 @@ import {
   parseToolOutput,
   parseWhere,
   readDirectory,
+  resolveLocalViaHc,
 } from "../lib/talkto.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -309,6 +310,29 @@ test("log-talkto CLI reads stdin, writes the store, never fails, and can be disa
   const anon = tmp();
   run(JSON.stringify({ event: "notice", text: queuedNotice(f), ts: 1000, local: { address: "t55" } }), { HERDR_CHATS_DIR: anon });
   assert.equal(readIndex(anon).threads[`tt-${f.s8}-dm-${f.dm}`].lastWake.by, "t55");
+});
+
+test("resolveLocalViaHc prefers proj.title and subagent name over inherited where", () => {
+  const dir = tmp();
+  const fakeHc = path.join(dir, "hc");
+  fs.writeFileSync(
+    fakeHc,
+    `#!/bin/sh
+if [ "$1" = "get" ] && [ "$3" = "t9a" ]; then
+  echo '{"address":"t9a","pid":100,"parent":"t1","name":"worker-slug","labels":{"proj.title":"Worker Title","where":"Space / Parent Tab"},"status":{"app":"pi"}}'
+  exit 0
+fi
+if [ "$1" = "get" ] && [ "$3" = "t9b" ]; then
+  echo '{"address":"t9b","pid":101,"parent":"t1","name":"chat-ux-fixes","labels":{"where":"Space / Parent Tab"},"status":{"app":"pi"}}'
+  exit 0
+fi
+exit 1
+`,
+    { mode: 0o755 },
+  );
+  const env = { ...process.env, HERDR_CHATS_REAL_HC: fakeHc };
+  assert.equal(resolveLocalViaHc({ address: "t9a", name: null, fgPid: null, sessionId: null, program: null, cwd: null }, env).name, "Worker Title");
+  assert.equal(resolveLocalViaHc({ address: "t9b", name: null, fgPid: null, sessionId: null, program: null, cwd: null }, env).name, "Chat UX Fixes");
 });
 
 test("no server, participant or agent name is baked into the code", () => {

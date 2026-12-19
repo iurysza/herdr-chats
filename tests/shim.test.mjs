@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { appendEvent, pairIdFor, parseHcArgs, participantIdFor, readIndex } from "../lib/store.mjs";
+import { appendEvent, cleanDisplayName, pairIdFor, parseHcArgs, participantIdFor, readIndex } from "../lib/store.mjs";
 
 test("parseHcArgs handles send flags, quoting, -- separator, and put", () => {
   assert.deepEqual(parseHcArgs(["send", "t14", "hello world"]), {
@@ -168,6 +168,109 @@ exit 0
     const rAsync = spawnSync(shim, ["send", "t14", "async"], { encoding: "utf8", env: { ...env, HERDR_CHATS_ASYNC: "1" } });
     assert.equal(rAsync.status, 0);
     assert.equal(rAsync.stdout.trim(), "REAL:send t14 async");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("cleanDisplayName prioritizes proj.title and subagent name over inherited parent where", () => {
+  // 1. proj.title and project.title win for both Leads and workers.
+  assert.equal(
+    cleanDisplayName({
+      address: "t2x0",
+      parent: "t28c",
+      name: "chat-ui-polish",
+      labels: { "proj.title": "Chat UI Polish", where: "Agent Infra / 👑 Agent Infra Lead" },
+    }, "t2x0"),
+    "Chat UI Polish",
+  );
+  assert.equal(
+    cleanDisplayName({
+      address: "t2x1",
+      parent: "t28c",
+      name: "chat-ux-naming-fixes",
+      labels: { "project.title": "Chat UX & Naming Fixes", where: "Agent Infra / 👑 Agent Infra Lead" },
+    }, "t2x1"),
+    "Chat UX & Naming Fixes",
+  );
+
+  // 2. Subagent with parent + slug name beats inherited parent `where`.
+  assert.equal(
+    cleanDisplayName({
+      address: "t2x0",
+      parent: "t28c",
+      name: "chat-ui-polish",
+      labels: { where: "Agent Infra / 👑 Agent Infra Lead" },
+    }, "t2x0"),
+    "Chat UI Polish",
+  );
+
+  // 3. Subagent with bare numeric name ("1") falls back to address instead of parent `where`.
+  assert.equal(
+    cleanDisplayName({
+      address: "t2ww",
+      parent: "t28c",
+      name: "1",
+      labels: { where: "Agent Infra / 👑 Agent Infra Lead" },
+    }, "t2ww"),
+    "t2ww",
+  );
+
+  // 4. Standalone top-level tabs still use `where` tail.
+  assert.equal(
+    cleanDisplayName({
+      address: "t28c",
+      parent: null,
+      name: null,
+      labels: { where: "Agent Infra / 👑 Agent Infra Lead" },
+    }, "t28c"),
+    "👑 Agent Infra Lead",
+  );
+  assert.equal(
+    cleanDisplayName({
+      address: "t14",
+      name: "2",
+      labels: { where: "Demo / Diff Reviewer" },
+    }, "t14"),
+    "Diff Reviewer",
+  );
+
+  // 5. Named standalone bridge terminal preserves its exact name.
+  assert.equal(
+    cleanDisplayName({
+      address: "t1tr",
+      name: "grokbot-bridge",
+      labels: { where: "grokbot-bridge / grokbot-bridge" },
+    }, "t1tr"),
+    "grokbot-bridge",
+  );
+});
+
+test("hc shim records distinct subagent worker name instead of parent tab where", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "herdr-chats-subagent-"));
+  try {
+    const fakeHc = path.join(tmp, "hc");
+    const storeDir = path.join(tmp, "store");
+    fs.writeFileSync(
+      fakeHc,
+      `#!/bin/sh
+if [ "$1" = "get" ]; then
+  if [ "$3" = "t28c" ]; then echo '{"address":"t28c","pid":100,"foreground":{"pid":512,"name":"pi"},"labels":{"where":"Agent Infra / Lead"},"status":{"app":"pi"},"turn":10}'; exit 0; fi
+  if [ "$3" = "t2x0" ]; then echo '{"address":"t2x0","pid":200,"parent":"t28c","name":"chat-ui-polish","foreground":{"pid":200,"name":"node"},"argv":["pi"],"labels":{"where":"Agent Infra / Lead"},"status":{"app":"pi"},"turn":1}'; exit 0; fi
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    const shim = path.resolve(import.meta.dirname, "../bin/hc");
+    const r = spawnSync(shim, ["send", "t28c", "[chat-ui-polish] Done"], {
+      encoding: "utf8",
+      env: { ...process.env, HERDR_CHATS_REAL_HC: fakeHc, HERDR_CHATS_DIR: storeDir, HC_TERMINAL_ID: "t2x0" },
+    });
+    assert.equal(r.status, 0);
+    const idx = readIndex(storeDir);
+    assert.equal(idx.agents["t28c@512"].name, "Lead");
+    assert.equal(idx.agents["t2x0"].name, "Chat UI Polish");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

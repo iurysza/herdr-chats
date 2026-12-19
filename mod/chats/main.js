@@ -1,5 +1,5 @@
 // Herdr Chats: fast, read-only viewer for agent conversations, in herdr-t3's right panel.
-// Two scopes: "This terminal" (the focused agent's 1:1 hc threads) and "My Computer" (everything
+// Two scopes: "This agent" (the focused agent's 1:1 hc threads) and "My Computer" (everything
 // that crossed or stayed inside this Mac: TalkTo channels and DMs, bot threads, live local pairs).
 // Reads ~/.local/state/herdr-chats/ (written by the hc PATH shim and the passive TalkTo logger).
 import { View, div, svg, image } from "gpui-kit";
@@ -38,13 +38,16 @@ import {
   botIconFor,
   chordHeld,
   cleanPreview,
+  clipLongMessage,
   computerSections,
   dayBounds,
+  defaultPeerLanding,
   defaultScope,
   flattenSections,
   formatBytes,
   formatClock,
   formatRelativeTime,
+  formatSlugLabel,
   harnessGlyph,
   isRemoteThread,
   isRemoteThreadId,
@@ -56,6 +59,7 @@ import {
   parseRemoteThread,
   parseStructuredMessage,
   parseThread,
+  partitionPeers,
   peersForAgent,
   probePidFromHcInfo,
   programDisplayLabel,
@@ -162,14 +166,6 @@ function isSyntheticPutMessage(m, atts) {
   return false;
 }
 
-function statusColor(t, status) {
-  if (status === "working") return t.working;
-  if (status === "blocked") return t.blocked;
-  if (status === "done" || status === "idle") return t.ansi2;
-  if (status === "human" || status === "external") return t.ansi6 ?? t.accent;
-  return t.dim;
-}
-
 function extractSessionLabel(labels) {
   if (!labels || typeof labels !== "object") return null;
   for (const k of ["pi.session.file", "pi.session", "agy.session", "antigravity.session", "claude.session", "codex.session"]) {
@@ -185,15 +181,29 @@ function liveTerminalMap(fgPids) {
     const probedPid = fgPids?.has(term.address) ? fgPids.get(term.address) : undefined;
     const isShell = Boolean(term.program?.shell) || probedPid === 0;
     const isAgent = !isShell && Boolean(term.status || term.program?.agent);
+    const labels = term.labels && typeof term.labels === "object" ? term.labels : null;
+    const projTitle =
+      (typeof labels?.["proj.title"] === "string" && labels["proj.title"].trim()) ||
+      (typeof labels?.["project.title"] === "string" && labels["project.title"].trim()) ||
+      null;
+    const isSubagent = Boolean(term.parent || labels?.parent || labels?.["project.role"] === "worker");
+    const rawName = typeof term.name === "string" ? term.name.trim() : null;
+    const subName = isSubagent && rawName && !/^\d+$/.test(rawName) && rawName !== term.address
+      ? formatSlugLabel(rawName)
+      : null;
     map.set(term.address, {
       address: term.address,
-      name: term.name || term.title || term.address,
-      title: term.title || term.name || term.address,
+      name: projTitle || subName || term.name || term.title || term.address,
+      title: projTitle || subName || term.title || term.name || term.address,
+      projTitle,
+      isSubagent,
+      rawName,
+      labels,
       status: term.status || null,
       isShell,
       isAgent,
       turn: Number.isFinite(Number(term.turn)) ? Number(term.turn) : null,
-      sessionId: extractSessionLabel(term.labels),
+      sessionId: extractSessionLabel(labels),
       fgPid: probedPid && probedPid > 0 ? probedPid : null,
       programKey: term.report?.app || term.program?.key || null,
       program: term.program || null,
@@ -204,11 +214,12 @@ function liveTerminalMap(fgPids) {
     const prev = map.get(a.address) || {};
     const probedPid = fgPids?.has(a.address) ? fgPids.get(a.address) : undefined;
     const isShell = Boolean(a.program?.shell) || probedPid === 0;
+    const preferred = prev.projTitle || (prev.isSubagent && prev.rawName && !/^\d+$/.test(prev.rawName) ? formatSlugLabel(prev.rawName) : null);
     map.set(a.address, {
       ...prev,
       address: a.address,
-      name: a.pane_name || a.tab_name || prev.name || a.address,
-      title: a.pane_name || a.tab_name || a.title || prev.title || a.address,
+      name: preferred || a.pane_name || a.tab_name || prev.name || a.address,
+      title: preferred || a.pane_name || a.tab_name || a.title || prev.title || a.address,
       status: a.status || prev.status || "idle",
       isShell,
       isAgent: !isShell,
@@ -229,7 +240,10 @@ export default class Chats extends View {
     this.lastJumpN = 0;
     this.jumpPeerAddress = null;
     this.selectedThreadId = null;
-    this.showAll = false;
+    this.showAll = null; // null = automatic landing (list unless single active peer)
+    this.exitedOpen = false;
+    this.peerCursorId = null;
+    this.peerRowIndex = new Map();
     this.msgWindow = DEFAULT_MSG_WINDOW;
     this.hot = null;
 
@@ -268,6 +282,7 @@ export default class Chats extends View {
     this.listRowIndex = new Map();
     this.msgRowIndex = new Map();
     this.visibleMsgIds = [];
+    this.visibleMsgExpandKeys = new Map();
     this.asyncCx = null;
 
     if (checking()) return;
@@ -531,7 +546,13 @@ export default class Chats extends View {
       this.lastPane = f.pane;
       if (changed) {
         this.jumpPeerAddress = null;
-        this.showAll = false;
+        this.selectedThreadId = null;
+        this.showAll = null;
+        this.exitedOpen = false;
+        this.peerCursorId = null;
+        this.inspecting = false;
+        this.selMsgId = null;
+        this.expandedMsgs.clear();
         this.msgWindow = DEFAULT_MSG_WINDOW;
       }
       return changed;
@@ -591,10 +612,21 @@ export default class Chats extends View {
         return;
       }
 
+      const landing = defaultPeerLanding(peers);
+      const showList = this.showAll !== null ? this.showAll : landing.showList;
+      if (showList && !this.jumpPeerAddress) {
+        if (idxChanged) cx.notify();
+        return;
+      }
+
       const hit =
         peers.find((p) => p.threadId === this.selectedThreadId) ||
         (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
-        peers[0];
+        (landing.threadId ? peers.find((p) => p.threadId === landing.threadId) : null);
+      if (!hit) {
+        if (idxChanged) cx.notify();
+        return;
+      }
       const switched = hit.threadId !== this.loadedThreadId;
       this.selectedThreadId = hit.threadId;
       this.jumpPeerAddress = null;
@@ -610,11 +642,13 @@ export default class Chats extends View {
   /** Instant switch from in-memory cache + non-blocking disk refresh. */
   selectThread(threadId, cx) {
     this.selectedThreadId = threadId;
+    this.peerCursorId = threadId;
     this.showAll = false;
     this.msgWindow = DEFAULT_MSG_WINDOW;
     this.hot = null;
     this.selMsgId = null;
     this.inspecting = false;
+    this.pendingScrollEnd = true;
     this.expandedMsgs.clear();
 
     const cached = this.threadCache.get(threadId);
@@ -666,7 +700,7 @@ export default class Chats extends View {
     }
   }
 
-  /** The scope in effect: the person's pick, else This terminal when the focused agent has peers. */
+  /** The scope in effect: the person's pick, else This agent when the focused agent has peers. */
   scopeFor(peerCount) {
     return this.scope ?? defaultScope(Boolean(this.lastAgent), peerCount);
   }
@@ -683,7 +717,8 @@ export default class Chats extends View {
     this.openId = null;
     this.inspecting = false;
     this.selMsgId = null;
-    this.showAll = false;
+    this.showAll = null;
+    this.exitedOpen = false;
     this.selectedThreadId = null;
     this.hot = null;
     this.expandedMsgs.clear();
@@ -700,6 +735,37 @@ export default class Chats extends View {
   toggleLocal(cx) {
     this.localOpen = !this.localOpen;
     cx.notify();
+  }
+
+  toggleExited(cx) {
+    this.exitedOpen = !this.exitedOpen;
+    cx.notify();
+  }
+
+  visiblePeers(peers) {
+    const { active, exited } = partitionPeers(peers);
+    return [...active, ...(this.exitedOpen ? exited : [])];
+  }
+
+  movePeerCursor(delta, cx) {
+    const live = liveTerminalMap(this.fgPids);
+    const peers = this.lastAgent ? peersForAgent(this.index, this.lastAgent, live, shared(SEEN_KEY) ?? {}) : [];
+    const flat = this.visiblePeers(peers);
+    if (!flat.length) return;
+    const at = flat.findIndex((p) => p.threadId === this.peerCursorId);
+    const next = flat[Math.min(flat.length - 1, Math.max(0, (at < 0 ? 0 : at) + delta))];
+    this.peerCursorId = next.threadId;
+    const child = this.peerRowIndex.get(next.threadId);
+    if (child !== undefined) this.scroll.scroll_to_item(child);
+    cx.notify();
+  }
+
+  toggleSelectedMessageExpand(cx) {
+    const targetId = this.selMsgId || this.visibleMsgIds[this.visibleMsgIds.length - 1] || null;
+    const key = targetId ? this.visibleMsgExpandKeys.get(targetId) : null;
+    if (!key) return false;
+    this.toggleExpandMessage(key, cx);
+    return true;
   }
 
   /** The My Computer list as drawn now: sections, and the rows the cursor can reach. */
@@ -834,15 +900,24 @@ export default class Chats extends View {
       this.stepPeer(-1, cx);
     } else if (c === "all") {
       if (this.currentScope() === SCOPE_COMPUTER) return;
-      this.showAll = !this.showAll;
-      cx.notify();
+      const live = liveTerminalMap(this.fgPids);
+      const peers = this.lastAgent ? peersForAgent(this.index, this.lastAgent, live, shared(SEEN_KEY) ?? {}) : [];
+      const showList = this.showAll !== null ? this.showAll : defaultPeerLanding(peers).showList;
+      if (showList) {
+        const pick = peers.find((p) => p.threadId === this.peerCursorId) || partitionPeers(peers).active[0] || peers[0];
+        if (pick) this.selectThread(pick.threadId, cx);
+      } else {
+        this.showAll = true;
+        this.inspecting = false;
+        cx.notify();
+      }
     } else if (c === "scope") {
       this.setScope(otherScope(this.currentScope()), cx);
     }
   }
 
   /**
-   * `ui` is what this render pass drew: `{ scope, mode: "list" | "remote" | "local" | "peers", jump, cursorJump }`.
+   * `ui` is what this render pass drew: `{ scope, mode: "list" | "remote" | "local" | "peers", showList, canBackToPeerList, jump, cursorJump }`.
    * `activePeer` is the 1:1 peer on screen, in either scope.
    */
   onKey(e, cx, activePeer, ui) {
@@ -850,7 +925,7 @@ export default class Chats extends View {
     const computer = ui.scope === SCOPE_COMPUTER;
     // ⌘↵ jumps to the terminal behind what is selected.
     if (e.keystroke === "cmd-enter") {
-      const target = ui.mode === "list" ? ui.cursorJump : ui.jump;
+      const target = ui.mode === "list" || (ui.mode === "peers" && ui.showList) ? ui.cursorJump : ui.jump;
       if (target) this.jumpTo(target, cx);
       cx.stop_propagation();
       return;
@@ -862,14 +937,22 @@ export default class Chats extends View {
       // Esc backs out one level at a time: inspector, open thread, then the panel.
       if (this.inspecting) this.closeInspector(cx);
       else if (computer && this.openId) this.closeThread(cx);
-      else this.leavePanel();
+      else if (!computer && !ui.showList && ui.canBackToPeerList) {
+        this.showAll = true;
+        this.selectedThreadId = null;
+        this.inspecting = false;
+        this.selMsgId = null;
+        this.expandedMsgs.clear();
+        cx.notify();
+      } else this.leavePanel();
       return done();
     }
     if (k === "s" || k === "m" || k === "tab") {
       this.setScope(otherScope(ui.scope), cx);
       return done();
     }
-    if (k === "i" && (ui.mode === "remote" || ui.mode === "local" || (ui.mode === "peers" && !this.showAll)) && this.messages.length > 0) {
+    const inThread = ui.mode === "remote" || ui.mode === "local" || (ui.mode === "peers" && !ui.showList);
+    if (k === "i" && inThread && this.messages.length > 0) {
       this.inspecting = !this.inspecting;
       cx.notify();
       return done();
@@ -884,16 +967,28 @@ export default class Chats extends View {
       else return;
       return done();
     }
-    if (ui.mode === "remote" || ui.mode === "local" || (ui.mode === "peers" && !this.showAll)) {
+    if (ui.mode === "peers" && ui.showList) {
+      if (step) this.movePeerCursor(step, cx);
+      else if ((k === "enter" || k === "space") && this.peerCursorId) this.selectThread(this.peerCursorId, cx);
+      else if (k === "c" || k === "e") this.toggleExited(cx);
+      else if (k === "a" && this.peerCursorId) this.selectThread(this.peerCursorId, cx);
+      else return;
+      return done();
+    }
+    if (inThread) {
       if (step) {
         this.moveMessage(step, cx);
+        return done();
+      }
+      if ((k === "enter" || k === "space") && this.toggleSelectedMessageExpand(cx)) {
         return done();
       }
       if (ui.mode === "remote") return;
     }
     if (k === "a" && computer) return;
     if (k === "a") {
-      this.showAll = !this.showAll;
+      this.showAll = true;
+      this.inspecting = false;
       cx.notify();
       cx.stop_propagation();
     } else if (k === "p" && activePeer && !activePeer.exited && !activePeer.external && activePeer.peerAddress !== "human") {
@@ -912,8 +1007,134 @@ export default class Chats extends View {
     cx.notify();
   }
 
+  renderPeerRow(t, font, p, now, { inClosed = false } = {}) {
+    const active = p.threadId === this.peerCursorId;
+    const chipLabel = p.external
+      ? "Bot"
+      : p.exited
+        ? (inClosed ? null : "Closed")
+        : (programDisplayLabel(p.peerProgram) || null);
+    const showAddr = !p.external && Boolean(p.peerAddress) && p.peerAddress !== "human" && p.peerAddress !== p.peerName;
+    const prev = cleanPreview(p.lastPreview);
+    const relTime = formatRelativeTime(p.lastAt, now);
+    return h_flex()
+      .id(`chats-row-${p.threadId}`)
+      .w_full()
+      .flex_none()
+      .px(8)
+      .py(8)
+      .gap(10)
+      .items_center()
+      .rounded(8)
+      .border_1()
+      .border_color(active ? alpha(t.accent, "40") : "#00000000")
+      .bg(active ? t.selected : "#00000000")
+      .when(!active, (el) => el.hover((s) => s.bg(alpha(t.foreground, "09"))))
+      .cursor_pointer()
+      .role("button")
+      .accessibility_label(`Open chat with ${p.peerName}`)
+      .on_click((_e, cx) => this.selectThread(p.threadId, cx))
+      .child(
+        div()
+          .flex_none()
+          .when(p.exited && !active, (el) => el.opacity(0.65))
+          .child(programBadge(t, font, p.peerProgram, p.peerProgramObj, 28, 8)),
+      )
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .gap(3)
+          .child(
+            h_flex()
+              .w_full()
+              .min_w(0)
+              .gap(6)
+              .items_center()
+              .child(
+                div()
+                  .min_w(0)
+                  .truncate()
+                  .text_size(13)
+                  .when(active, (el) => el.font_semibold())
+                  .when(!active, (el) => el.font_medium())
+                  .text_color(active ? t.foreground : p.exited ? t.muted : t.foreground)
+                  .child(p.peerName),
+              )
+              .when(showAddr, (el) =>
+                el.child(withMono(font, div().flex_none().text_size(10).text_color(t.dim).child(p.peerAddress))),
+              )
+              .when(Boolean(chipLabel), (el) => el.child(U.quietChip(t, KIT, chipLabel)))
+              .child(div().flex_1().min_w(4))
+              .when(Boolean(relTime), (el) =>
+                el.child(withMono(font, div().flex_none().text_size(10.5).text_color(t.dim).child(relTime))),
+              ),
+          )
+          .child(
+            h_flex()
+              .w_full()
+              .min_w(0)
+              .gap(6)
+              .items_center()
+              .child(
+                div()
+                  .flex_1()
+                  .min_w(0)
+                  .truncate()
+                  .text_size(12)
+                  .text_color(t.dim)
+                  .child(prev.text || `${p.count} ${p.count === 1 ? "message" : "messages"}`),
+              ),
+          ),
+      );
+  }
+
   renderAllList(t, font, peers) {
     const now = Date.now();
+    const { active, exited } = partitionPeers(peers);
+    const items = [];
+    const rowIndex = new Map();
+    let hadSection = false;
+
+    const pushPeer = (p, inClosed = false) => {
+      rowIndex.set(p.threadId, items.length);
+      items.push(this.renderPeerRow(t, font, p, now, { inClosed }));
+    };
+
+    if (active.length) {
+      items.push(U.sectionLabel(t, font, KIT, "active", "ACTIVE", String(active.length), { first: true }));
+      hadSection = true;
+      for (const p of active) pushPeer(p, false);
+    } else if (exited.length) {
+      items.push(
+        h_flex()
+          .w_full()
+          .px(10)
+          .py(10)
+          .mt(4)
+          .rounded(8)
+          .bg(alpha(t.foreground, "05"))
+          .border_1()
+          .border_color(alpha(t.foreground, "0d"))
+          .child(div().text_size(12).text_color(t.dim).child("No active chats right now")),
+      );
+      hadSection = true;
+    }
+
+    if (exited.length) {
+      items.push(
+        U.sectionLabel(t, font, KIT, "closed", "CLOSED", String(exited.length), {
+          first: !hadSection,
+          onClick: (_e, cx) => this.toggleExited(cx),
+          open: this.exitedOpen,
+        }),
+      );
+      if (this.exitedOpen) {
+        for (const p of exited) pushPeer(p, true);
+      }
+    }
+
+    this.peerRowIndex = rowIndex;
     return v_flex()
       .id("chats-all-list")
       .flex_1()
@@ -925,118 +1146,7 @@ export default class Chats extends View {
       .gap(2)
       .overflow_y_scrollbar()
       .track_scroll(this.scroll)
-      .child(
-        h_flex()
-          .w_full()
-          .h(26)
-          .mt(4)
-          .px(8)
-          .gap(6)
-          .flex_none()
-          .items_center()
-          .child(div().text_size(10).font_semibold().text_color(t.dim).child("THIS TERMINAL"))
-          .child(
-            h_flex()
-              .h(16)
-              .px(5)
-              .flex_none()
-              .items_center()
-              .rounded(999)
-              .bg(alpha(t.foreground, "0a"))
-              .child(withMono(font, div().text_size(9.5).text_color(t.dim).child(String(peers.length)))),
-          ),
-      )
-      .children(
-        peers.map((p) => {
-          const active = p.threadId === this.selectedThreadId;
-          const strong = active || p.unread;
-          const chipLabel = p.external ? "Bot" : p.exited ? "Exited" : (programDisplayLabel(p.peerProgram) || "hc");
-          const prev = cleanPreview(p.lastPreview);
-          const relTime = formatRelativeTime(p.lastAt, now);
-          const dotColor = p.unread ? t.accent : statusColor(t, p.status);
-          return h_flex()
-            .id(`chats-row-${p.threadId}`)
-            .w_full()
-            .flex_none()
-            .px(8)
-            .py(8)
-            .gap(10)
-            .items_center()
-            .rounded(8)
-            .border_1()
-            .border_color(active ? alpha(t.accent, "40") : "#00000000")
-            .bg(active ? t.selected : "#00000000")
-            .when(!active, (el) => el.hover((s) => s.bg(alpha(t.foreground, "09"))))
-            .cursor_pointer()
-            .role("button")
-            .accessibility_label(`Open chat with ${p.peerName}`)
-            .on_click((_e, cx) => this.selectThread(p.threadId, cx))
-            .child(
-              div()
-                .flex_none()
-                .when(p.exited && !active, (el) => el.opacity(0.65))
-                .child(programBadge(t, font, p.peerProgram, p.peerProgramObj, 28, 8)),
-            )
-            .child(
-              v_flex()
-                .flex_1()
-                .min_w(0)
-                .gap(3)
-                .child(
-                  h_flex()
-                    .w_full()
-                    .min_w(0)
-                    .gap(6)
-                    .items_center()
-                    .child(
-                      div()
-                        .min_w(0)
-                        .truncate()
-                        .text_size(13)
-                        .when(strong, (el) => el.font_semibold())
-                        .when(!strong, (el) => el.font_medium())
-                        .text_color(strong ? t.foreground : p.exited ? t.muted : t.foreground)
-                        .child(p.peerName),
-                    )
-                    .when(Boolean(chipLabel), (el) => el.child(U.quietChip(t, KIT, chipLabel)))
-                    .child(div().flex_1().min_w(4))
-                    .when(Boolean(relTime), (el) =>
-                      el.child(withMono(font, div().flex_none().text_size(10.5).text_color(p.unread ? t.muted : t.dim).child(relTime))),
-                    ),
-                )
-                .child(
-                  h_flex()
-                    .w_full()
-                    .min_w(0)
-                    .gap(6)
-                    .items_center()
-                    .when(Boolean(prev.status), (el) => el.child(U.statusChip(t, KIT, prev.status, prev.statusTone, true)))
-                    .child(
-                      div()
-                        .flex_1()
-                        .min_w(0)
-                        .truncate()
-                        .text_size(12)
-                        .text_color(p.unread ? t.muted : t.dim)
-                        .child(prev.text || `${p.count} ${p.count === 1 ? "message" : "messages"}`),
-                    )
-                    .child(
-                      withMono(
-                        font,
-                        div()
-                          .flex_none()
-                          .text_size(10.5)
-                          .text_color(p.unread ? t.accent : t.dim)
-                          .child(String(p.count)),
-                      ),
-                    )
-                    .when(p.unread || !p.exited, (el) =>
-                      el.child(div().size(p.unread ? 7 : 6).flex_none().rounded_full().bg(dotColor)),
-                    ),
-                ),
-            );
-        }),
-      );
+      .children(items);
   }
 
   renderAttachment(t, font, att, key, { compact = false, first = false } = {}) {
@@ -1179,6 +1289,7 @@ export default class Chats extends View {
     const annotated = annotateMessageBursts(visible, bounds);
     const items = [];
     const msgIndex = new Map();
+    const expandKeys = new Map();
 
     if (hiddenCount > 0) {
       items.push(
@@ -1219,12 +1330,12 @@ export default class Chats extends View {
       const isMe = !isHuman && (m.from === peer.myId || (m.fromAddress || addressOfParticipant(m.from)) === me.address);
       const rightSide = isMe || isHuman;
       const storedSender = this.index?.agents?.[m.from] || null;
-      // Use live tab name when participant matches live instance; freeze to stored name once exited.
+      // Use resolved peerName (handles live tabs & recovered historical worker names without Lead collisions).
       const senderName = isHuman
         ? "You"
         : isMe
           ? (me.name || peer.myStoredName || storedSender?.name || m.fromName)
-          : (!peer.exited ? peer.peerName : (storedSender?.name || m.fromName || peer.peerName));
+          : (peer.peerName || storedSender?.name || m.fromName);
       const senderProgram = isHuman
         ? "human"
         : (m.fromProgram || storedSender?.program || (isMe ? (peer.myStoredProgram || me.programKey) : peer.peerProgram));
@@ -1252,6 +1363,8 @@ export default class Chats extends View {
       const parsed = showText ? parseStructuredMessage(m.text) : null;
       const bodyText = parsed?.structured ? parsed.body : (m.text || "");
       const headerStrip = parsed ? U.structuredHeaderStrip(t, font, KIT, parsed, senderName) : null;
+      const expandKey = `${peer.threadId || "local"}:${m.id || i}:${i}`;
+      if (showText && clipLongMessage(bodyText).truncated) expandKeys.set(m.id, expandKey);
 
       // Top-aligned 24px avatar on the first message of each sender burst; clean blank gutter on continuations.
       const avatarId = `chat-avatar-${i}`;
@@ -1286,7 +1399,7 @@ export default class Chats extends View {
                   .shadow_md()
                   .child(div().text_size(11.5).font_medium().text_color(t.foreground).child(senderName))
                   .when(senderExited || senderBot, (el) =>
-                    el.child(div().text_size(10.5).text_color(t.dim).child(senderBot ? "Bot" : "Exited")),
+                    el.child(div().text_size(10.5).text_color(t.dim).child(senderBot ? "Bot" : "Closed")),
                   ),
               ),
             );
@@ -1318,8 +1431,8 @@ export default class Chats extends View {
         .max_w_full()
         .when(isMediaOnly, (el) => el.p(4))
         .when(isFilesOnly, (el) => el.p(5))
-        .when(!isMediaOnly && !isFilesOnly, (el) => el.px(13).py(10))
-        .rounded(10)
+        .when(!isMediaOnly && !isFilesOnly, (el) => el.px(16).py(13))
+        .rounded(12)
         .bg(bubbleBg)
         .border_1()
         .border_color(bubbleBorder)
@@ -1330,7 +1443,7 @@ export default class Chats extends View {
           el.child(
             U.messageParagraphs(this, t, font, KIT, bodyText, {
               mentionHighlight: false,
-              expandKey: `${peer.threadId || "local"}:${m.id || i}`,
+              expandKey,
             }),
           ),
         )
@@ -1342,7 +1455,7 @@ export default class Chats extends View {
 
       const bubbleCol = v_flex()
         .min_w(0)
-        .max_w("86%")
+        .max_w(640)
         .gap(4)
         .when(rightSide, (el) => el.items_end())
         .when(!rightSide, (el) => el.items_start())
@@ -1353,11 +1466,11 @@ export default class Chats extends View {
       items.push(
         h_flex()
           .w_full()
-          .when(!sameAsPrev && i > 0 && !dayBreak, (el) => el.mt(12))
-          .when(sameAsPrev, (el) => el.mt(3))
-          .when(rightSide, (el) => el.justify_end())
-          .when(!rightSide, (el) => el.justify_start())
-          .gap(9)
+          .when(!sameAsPrev && i > 0 && !dayBreak, (el) => el.mt(14))
+          .when(sameAsPrev, (el) => el.mt(6))
+          .when(rightSide, (el) => el.pl(28).justify_end())
+          .when(!rightSide, (el) => el.pr(28).justify_start())
+          .gap(10)
           .items_start()
           .when(!rightSide, (el) => el.child(avatarSlot).child(bubbleCol))
           .when(rightSide, (el) => el.child(bubbleCol).child(avatarSlot)),
@@ -1366,6 +1479,7 @@ export default class Chats extends View {
 
     this.msgRowIndex = msgIndex;
     this.visibleMsgIds = visible.map((m) => m.id);
+    this.visibleMsgExpandKeys = expandKeys;
 
     return v_flex()
       .id("chats-stream")
@@ -1478,7 +1592,11 @@ export default class Chats extends View {
       const flat = flattenSections(sections, this.localOpen);
       if (!flat.some((r) => r.threadId === this.cursorId)) this.cursorId = flat[0]?.threadId ?? null;
       const cursorRow = flat.find((r) => r.threadId === this.cursorId) || null;
-      const cursorAddr = cursorRow ? (cursorRow.kind === "local" ? (cursorRow.external ? cursorRow.me.address : cursorRow.peer.peerAddress) : (cursorRow.wake?.address || cursorRow.via)) : null;
+      const cursorAddr = cursorRow
+        ? (cursorRow.kind === "local"
+          ? (cursorRow.external || cursorRow.peer?.exited ? null : cursorRow.peer?.peerAddress || null)
+          : (cursorRow.wake?.address || cursorRow.via))
+        : null;
       cursorJump = cursorAddr && live.has(cursorAddr) ? cursorAddr : null;
       if (this.openId) {
         openThread = this.index?.threads?.[this.openId] || null;
@@ -1492,12 +1610,26 @@ export default class Chats extends View {
     const remoteOpen = Boolean(openRow && openRow.kind !== "local");
     const localOpen = Boolean(openRow && openRow.kind === "local");
 
+    const peerLanding = defaultPeerLanding(peers);
+    const { exited: exitedPeers } = partitionPeers(peers);
+    const showPeerList = !computer && peers.length > 0 && (this.showAll !== null ? this.showAll : peerLanding.showList);
+    if (!computer && showPeerList) {
+      const flatPeers = this.visiblePeers(peers);
+      if (!flatPeers.some((p) => p.threadId === this.peerCursorId)) this.peerCursorId = flatPeers[0]?.threadId ?? null;
+      const cursorPeer = flatPeers.find((p) => p.threadId === this.peerCursorId) || null;
+      cursorJump = cursorPeer && !cursorPeer.exited && !cursorPeer.external && live.has(cursorPeer.peerAddress)
+        ? cursorPeer.peerAddress
+        : null;
+    }
+
     const activePeer = computer
       ? (localOpen ? openRow.peer : null)
-      : (peers.find((p) => p.threadId === this.selectedThreadId) ||
-        (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
-        peers[0] ||
-        null);
+      : showPeerList
+        ? null
+        : (peers.find((p) => p.threadId === this.selectedThreadId) ||
+          (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
+          (peerLanding.threadId ? peers.find((p) => p.threadId === peerLanding.threadId) : null) ||
+          null);
     if (!checking() && activePeer && !activePeer.exited && !activePeer.external && activePeer.peerAddress !== "human") {
       this.probeFgPid(activePeer.peerAddress, cx, false);
     }
@@ -1510,7 +1642,8 @@ export default class Chats extends View {
     const jumpAddr = remoteOpen ? threadJumpAddress(openThread, messages) : null;
     const jump = jumpAddr ? { address: jumpAddr, live: live.has(jumpAddr) } : null;
     const mode = !computer ? "peers" : remoteOpen ? "remote" : localOpen ? "local" : "list";
-    const inThread = remoteOpen || localOpen || (mode === "peers" && Boolean(me && activePeer) && !this.showAll);
+    const inThread = remoteOpen || localOpen || (mode === "peers" && Boolean(me && activePeer) && !showPeerList);
+    const canBackToPeerList = mode === "peers" && (peers.length > 1 || Boolean(activePeer?.exited));
 
     const headerMeta = inThread
       ? threadHeaderMeta({
@@ -1520,23 +1653,26 @@ export default class Chats extends View {
           me: localOpen ? openRow.me : me,
           peer: activePeer,
           jump,
+          live,
         })
       : null;
 
     const ui = {
       scope,
       mode,
+      showList: showPeerList,
+      canBackToPeerList,
       jump: headerMeta?.jumpAddress || (jump?.live ? jump.address : null),
       cursorJump,
     };
 
-    if (this.inspecting && (messages.length === 0 || mode === "list" || (mode === "peers" && this.showAll))) this.inspecting = false;
+    if (this.inspecting && (messages.length === 0 || mode === "list" || (mode === "peers" && showPeerList))) this.inspecting = false;
     const inspected = this.inspecting
       ? (messages.find((m) => m.id === this.selMsgId) || messages[messages.length - 1])
       : null;
     const inspectedThread = inspected ? (this.index?.threads?.[shownThreadId] || null) : null;
 
-    if ((remoteOpen || localOpen) && this.pendingScrollEnd && messages.length > 0) {
+    if (inThread && this.pendingScrollEnd && messages.length > 0) {
       // Open a transcript at its newest message. Day rules and the "earlier" button sit before it, so aim past the end.
       this.pendingScrollEnd = false;
       this.scroll.scroll_to_item(messages.length + 64);
@@ -1550,14 +1686,22 @@ export default class Chats extends View {
       hints = [["↑↓", "move"], ["↵", "open"], ["f", "filter"], ["s", "scope"]];
     } else if (inThread) {
       note = headerMeta?.readOnlyNote || null;
+      const anyExpandable = messages.some((m) => {
+        const parsed = m.text ? parseStructuredMessage(m.text) : null;
+        return clipLongMessage(parsed?.structured ? parsed.body : (m.text || "")).truncated;
+      });
       hints = [
+        ...(anyExpandable ? [["↵", "expand"]] : []),
         ...(messages.length > 0 ? [["i", "inspect"]] : []),
         ...(headerMeta?.jumpAddress ? [["⌘↵", headerMeta.jumpAddress]] : []),
-        ...(mode === "peers" && peers.length > 1 ? [["a", "all"]] : []),
-        ["esc", computer ? "back" : "terminal"],
+        ["esc", computer || canBackToPeerList ? "back" : "terminal"],
       ];
     } else {
-      hints = [...(peers.length > 1 ? [["a", "thread"]] : []), ["s", "scope"], ["esc", "terminal"]];
+      hints = [
+        ...(peers.length > 0 ? [["↑↓", "move"], ["↵", "open"]] : []),
+        ...(exitedPeers.length > 0 ? [["c", "closed"]] : []),
+        ["s", "scope"],
+      ];
     }
 
     return v_flex()
@@ -1598,22 +1742,26 @@ export default class Chats extends View {
       .when(!inThread, (el) =>
         el.child(U.scopeBar(this, t, font, KIT, scope, me && !me.isShell ? me.name : null)),
       )
-      // This terminal: peer list or unified single-header thread view.
-      .when(!computer && Boolean(me && peers.length > 0) && this.showAll, (el) =>
+      // This agent: peer list (Active + collapsible Exited) or unified single-header thread view.
+      .when(!computer && Boolean(me && peers.length > 0) && showPeerList, (el) =>
         el.child(this.renderAllList(t, font, peers)),
       )
-      .when(!computer && Boolean(me && activePeer) && !this.showAll, (el) =>
+      .when(!computer && Boolean(me && activePeer) && !showPeerList, (el) =>
         el
           .child(
             U.threadHeader(this, t, font, KIT, {
               mode: "peers",
               me,
               peer: activePeer,
+              live,
               hasMessages: messages.length > 0,
               onBack: (cx) => {
-                if (peers.length > 1) {
+                if (canBackToPeerList) {
                   this.showAll = true;
+                  this.selectedThreadId = null;
                   this.inspecting = false;
+                  this.selMsgId = null;
+                  this.expandedMsgs.clear();
                   cx.notify();
                 } else {
                   this.setScope(SCOPE_COMPUTER, cx);
@@ -1650,6 +1798,7 @@ export default class Chats extends View {
               row: openRow,
               thread: openThread,
               jump,
+              live,
               hasMessages: messages.length > 0,
               onBack: (cx) => this.closeThread(cx),
             }),
@@ -1669,6 +1818,7 @@ export default class Chats extends View {
               row: openRow,
               me: openRow.me,
               peer: openRow.peer,
+              live,
               hasMessages: messages.length > 0,
               onBack: (cx) => this.closeThread(cx),
               onPeek: (cx) => {

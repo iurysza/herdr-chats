@@ -17,6 +17,7 @@ import {
   formatClock,
   formatRelativeTime,
   mentionBlocks,
+  parseMessageBlocks,
   parseStructuredMessage,
   provenanceRows,
   rawEventFile,
@@ -26,51 +27,6 @@ import {
 } from "./model.js";
 
 const CLEAR = "#00000000";
-
-export function statusToneColor(t, tone) {
-  if (tone === "done") return t.ansi2 ?? "#5cb88a";
-  if (tone === "warn") return t.working ?? "#d4a656";
-  if (tone === "danger") return t.blocked ?? t.ansi1 ?? "#d46a6a";
-  if (tone === "info") return t.accent ?? "#6e87a1";
-  return t.muted;
-}
-
-/** Subtle semantic status chip (`done`, `needs-iury`, `blocked`, `working`). */
-export function statusChip(t, K, label, tone, compact = false) {
-  const c = statusToneColor(t, tone);
-  return h_flex()
-    .h(compact ? 16 : 18)
-    .px(compact ? 5 : 6)
-    .gap(4)
-    .flex_none()
-    .items_center()
-    .rounded(999)
-    .bg(K.alpha(c, "1c"))
-    .border_1()
-    .border_color(K.alpha(c, "3a"))
-    .child(div().size(compact ? 4 : 5).flex_none().rounded_full().bg(c))
-    .child(
-      div()
-        .text_size(compact ? 9.5 : 10.5)
-        .font_medium()
-        .text_color(c)
-        .child(label),
-    );
-}
-
-/** Subtle topic/slug pill (`talkto-grokbot-fix`, `agent-infra`). */
-export function tagPill(t, font, K, label) {
-  return h_flex()
-    .h(18)
-    .px(6)
-    .flex_none()
-    .items_center()
-    .rounded(5)
-    .bg(K.alpha(t.foreground, "0c"))
-    .border_1()
-    .border_color(K.alpha(t.foreground, "16"))
-    .child(K.withMono(font, div().text_size(10.5).font_medium().text_color(t.muted).child(label)));
-}
 
 /** Quiet neutral chip for transport / actor / card labels (`TalkTo`, `Bot`, `Pi`). */
 export function quietChip(t, K, label, { mono = false, font = null } = {}) {
@@ -87,30 +43,14 @@ export function quietChip(t, K, label, { mono = false, font = null } = {}) {
     .child(mono && font ? K.withMono(font, txt) : txt);
 }
 
-/** Header strip rendered inside a card when a message carries a structured agent prefix. */
-export function structuredHeaderStrip(t, font, K, parsed, senderName = "") {
-  if (!parsed?.structured) return null;
-  const normSender = String(senderName || "").replace(/^[^\w]+/, "").trim().toLowerCase();
-  const normParsed = String(parsed.senderLabel || "").replace(/^[^\w]+/, "").trim().toLowerCase();
-  const showSubSender = Boolean(parsed.senderLabel) && normParsed !== normSender && !normSender.includes(normParsed);
-  const shortCard = parsed.cardId && parsed.cardId.length > 14
-    ? `crd_…${parsed.cardId.slice(-4)}`
-    : parsed.cardId;
+/** Quiet topic label rendered above a bubble body when a message carries a structured `[topic]` prefix (no status pills or divider bars). */
+export function structuredHeaderStrip(t, font, K, parsed) {
+  if (!parsed?.structured || !parsed.tag) return null;
   return h_flex()
     .w_full()
-    .flex_wrap()
-    .gap(5)
-    .pb(6)
-    .mb(6)
+    .mb(4)
     .items_center()
-    .border_b_1()
-    .border_color(K.alpha(t.foreground, "0e"))
-    .when(Boolean(parsed.tag), (el) => el.child(tagPill(t, font, K, parsed.tag)))
-    .when(Boolean(parsed.status), (el) => el.child(statusChip(t, K, parsed.status, parsed.statusTone)))
-    .when(Boolean(shortCard), (el) => el.child(quietChip(t, K, shortCard, { mono: true, font })))
-    .when(showSubSender, (el) =>
-      el.child(K.withMono(font, div().text_size(10.5).text_color(t.dim).child(parsed.senderLabel))),
-    );
+    .child(K.withMono(font, div().text_size(10.5).text_color(t.dim).child(parsed.tag)));
 }
 
 /** Centered Quiet Dossier day divider with hairline rules. */
@@ -137,42 +77,55 @@ export function dayDivider(t, K, day, topSpace = false) {
     .child(div().h(1).flex_1().bg(K.alpha(t.border, "99")));
 }
 
-/** Multi-paragraph message body with optional @mention tinting and Show full / Collapse for long texts. */
+/** Multi-paragraph structured message body with headings, lists, @mention tinting, and Show full / Collapse. */
 export function messageParagraphs(view, t, font, K, text, { selfNames = [], mentionHighlight = false, expandKey = null } = {}) {
   const expanded = Boolean(expandKey && view.expandedMsgs?.has(expandKey));
   const clipped = clipLongMessage(text);
   const shown = clipped.truncated && !expanded ? clipped.preview : clipped.full;
-  const paragraphs = shown.split(/\n{2,}/);
+  const blocks = parseMessageBlocks(shown);
   const mine = t.accent;
   const other = t.ansi6 ?? t.accent;
 
-  const renderPara = (para) => {
-    if (!mentionHighlight || !para.includes("@")) {
-      return div()
-        .w_full()
+  const renderText = (content, { size = 13, lineHeight = "21px", flex1 = false, color = t.foreground, semibold = false } = {}) => {
+    const base = (el) =>
+      el
+        .when(flex1, (x) => x.flex_1().min_w(0))
+        .when(!flex1, (x) => x.w_full())
         .whitespace_normal()
-        .text_size(12.5)
-        .line_height("19px")
-        .text_color(t.foreground)
-        .child(para);
+        .text_size(size)
+        .line_height(lineHeight)
+        .when(semibold, (x) => x.font_semibold())
+        .text_color(color);
+
+    if (!mentionHighlight || !content.includes("@")) {
+      return base(div()).child(content);
     }
-    const blocks = mentionBlocks(para, selfNames);
+    const mBlocks = mentionBlocks(content, selfNames);
     return v_flex()
-      .w_full()
-      .gap(2)
+      .when(flex1, (x) => x.flex_1().min_w(0))
+      .when(!flex1, (x) => x.w_full())
+      .gap(3)
       .children(
-        blocks.map((b) => {
+        mBlocks.map((b) => {
           if (!b.parts) {
-            return div().w_full().whitespace_normal().text_size(12.5).line_height("19px").text_color(t.foreground).child(b.text);
+            return div()
+              .w_full()
+              .whitespace_normal()
+              .text_size(size)
+              .line_height(lineHeight)
+              .when(semibold, (x) => x.font_semibold())
+              .text_color(color)
+              .child(b.text);
           }
           const words = [];
           for (const part of b.parts) {
             const el = div()
               .flex_none()
-              .text_size(12.5)
-              .line_height("19px")
+              .text_size(size)
+              .line_height(lineHeight)
               .when(part.mention, (x) => x.font_medium())
-              .text_color(part.mention ? (part.self ? mine : other) : t.foreground)
+              .when(!part.mention && semibold, (x) => x.font_semibold())
+              .text_color(part.mention ? (part.self ? mine : other) : color)
               .child(part.text);
             if (part.glue && words.length) words[words.length - 1].push(el);
             else words.push([el]);
@@ -186,16 +139,84 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
       );
   };
 
+  const renderBlock = (block, idx) => {
+    if (block.kind === "heading") {
+      return div()
+        .w_full()
+        .when(idx > 0, (el) => el.mt(4))
+        .child(renderText(block.text, { size: 13, lineHeight: "21px", color: t.foreground, semibold: true }));
+    }
+    if (block.kind === "bullets") {
+      return v_flex()
+        .w_full()
+        .gap(5)
+        .children(
+          block.items.map((item) =>
+            h_flex()
+              .w_full()
+              .min_w(0)
+              .pl(10)
+              .gap(8)
+              .items_start()
+              .child(
+                div()
+                  .flex_none()
+                  .text_size(12)
+                  .line_height("19px")
+                  .text_color(t.dim)
+                  .child("•"),
+              )
+              .child(renderText(item, { size: 12, lineHeight: "19px", flex1: true, color: t.foreground })),
+          ),
+        );
+    }
+    if (block.kind === "ordered") {
+      return v_flex()
+        .w_full()
+        .gap(5)
+        .children(
+          block.items.map((item) =>
+            h_flex()
+              .w_full()
+              .min_w(0)
+              .pl(10)
+              .gap(7)
+              .items_start()
+              .child(
+                K.withMono(
+                  font,
+                  div()
+                    .flex_none()
+                    .text_size(11.5)
+                    .line_height("19px")
+                    .text_color(t.dim)
+                    .child(`${item.num}.`),
+                ),
+              )
+              .child(renderText(item.text, { size: 12, lineHeight: "19px", flex1: true, color: t.foreground })),
+          ),
+        );
+    }
+    return renderText(block.text, { size: 13, lineHeight: "21px", color: t.foreground });
+  };
+
   const toggleId = expandKey ? `chats-expand-${expandKey.replace(/[^a-zA-Z0-9_-]/g, "_")}` : null;
   const toggleHot = toggleId && view.hot === toggleId;
   const moreHint = clipped.hiddenLines > 0
-    ? `+${clipped.hiddenLines} ${clipped.hiddenLines === 1 ? "line" : "lines"}`
+    ? `${clipped.totalLines} ${clipped.totalLines === 1 ? "line" : "lines"}`
     : `+${clipped.hiddenChars} chars`;
+  const pillBg = expanded
+    ? (toggleHot ? K.alpha(t.foreground, "16") : K.alpha(t.foreground, "0c"))
+    : (toggleHot ? K.alpha(t.accent, "28") : K.alpha(t.accent, "16"));
+  const pillBorder = expanded
+    ? (toggleHot ? K.alpha(t.foreground, "28") : K.alpha(t.foreground, "16"))
+    : (toggleHot ? K.alpha(t.accent, "5a") : K.alpha(t.accent, "36"));
+  const pillFg = expanded ? (toggleHot ? t.foreground : t.muted) : t.accent;
 
   return v_flex()
     .w_full()
-    .gap(7)
-    .children(paragraphs.map(renderPara))
+    .gap(10)
+    .children(blocks.map(renderBlock))
     .when(clipped.truncated && Boolean(expandKey), (el) =>
       el.child(
         h_flex()
@@ -204,18 +225,18 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
           .child(
             h_flex()
               .id(toggleId)
-              .h(22)
-              .px(8)
-              .gap(4)
+              .h(26)
+              .px(10)
+              .gap(5)
               .flex_none()
               .items_center()
               .rounded(999)
-              .bg(toggleHot ? K.alpha(t.foreground, "14") : K.alpha(t.foreground, "0a"))
+              .bg(pillBg)
               .border_1()
-              .border_color(toggleHot ? K.alpha(t.foreground, "24") : K.alpha(t.foreground, "12"))
+              .border_color(pillBorder)
               .cursor_pointer()
               .role("button")
-              .accessibility_label(expanded ? "Collapse message" : "Show full message")
+              .accessibility_label(expanded ? "Collapse message" : `Show full message (${moreHint})`)
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_hover((on, cx) => view.setHot(toggleId, on, cx))
               .on_click((_e, cx) => {
@@ -224,19 +245,16 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
               })
               .child(
                 svg(`${K.MOD}/icons/${expanded ? "chevron-up" : "chevron-down"}.svg`)
-                  .size(11)
+                  .size(12)
                   .flex_none()
-                  .text_color(toggleHot ? t.foreground : t.muted),
+                  .text_color(pillFg),
               )
               .child(
                 div()
-                  .text_size(11)
+                  .text_size(11.5)
                   .font_medium()
-                  .text_color(toggleHot ? t.foreground : t.muted)
-                  .child(expanded ? "Collapse" : "Show full"),
-              )
-              .when(!expanded, (x) =>
-                x.child(K.withMono(font, div().text_size(10).text_color(t.dim).child(moreHint))),
+                  .text_color(pillFg)
+                  .child(expanded ? "Collapse" : `Show full message · ${moreHint}`),
               ),
           ),
       ),
@@ -338,11 +356,11 @@ function wakeReceiptChip(view, t, font, K, w, id, alive) {
     .when(Boolean(w.at), (el) =>
       el.child(K.withMono(font, div().text_size(10).text_color(t.dim).child(formatClock(w.at)))),
     )
-    .when(!alive, (el) => el.child(div().text_size(10).text_color(t.dim).child("exited")));
+    .when(!alive, (el) => el.child(div().text_size(10).text_color(t.dim).child("closed")));
 }
 
 /**
- * List-view top bar: segmented pill switcher (`This terminal` | `My Computer`) + `s` keycap.
+ * List-view top bar: segmented pill switcher (`This agent` | `My Computer`) + focused agent label + `s` keycap.
  * Always has clean `px(12)` + `overflow_hidden()` so narrow/docked widths never clip on the left.
  */
 export function scopeBar(view, t, font, K, scope, focusName) {
@@ -398,10 +416,17 @@ export function scopeBar(view, t, font, K, scope, focusName) {
           }),
         ),
     )
-    .child(div().flex_1().min_w(0))
     .when(scope !== SCOPE_COMPUTER && Boolean(focusName), (el) =>
-      el.child(div().max_w(120).min_w(0).truncate().text_size(11).text_color(t.dim).child(focusName)),
+      el.child(
+        h_flex()
+          .flex_1()
+          .min_w(0)
+          .items_center()
+          .justify_end()
+          .child(div().min_w(0).truncate().text_size(11.5).font_medium().text_color(t.muted).child(focusName)),
+      ),
     )
+    .when(scope === SCOPE_COMPUTER || !focusName, (el) => el.child(div().flex_1().min_w(0)))
     .child(K.keycap("s", t, font));
 }
 
@@ -462,7 +487,7 @@ export function filterBar(view, t, font, K, sections) {
     );
 }
 
-function sectionLabel(t, font, K, id, label, countText = null, { first = false, onClick = null, open = null } = {}) {
+export function sectionLabel(t, font, K, id, label, countText = null, { first = false, onClick = null, open = null } = {}) {
   return h_flex()
     .id(`chats-section-${id}`)
     .w_full()
@@ -495,7 +520,6 @@ function sectionLabel(t, font, K, id, label, countText = null, { first = false, 
 
 function listRow(view, t, font, K, row, cursor, now, indent = false) {
   const active = row.threadId === cursor;
-  const strong = active || row.unread;
   const chip = transportChipLabel(row);
   const relTime = formatRelativeTime(row.lastAt, now);
   const prev = cleanPreview(row.preview);
@@ -548,8 +572,8 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
                 .min_w(0)
                 .truncate()
                 .text_size(13)
-                .when(strong, (el) => el.font_semibold())
-                .when(!strong, (el) => el.font_medium())
+                .when(active, (el) => el.font_semibold())
+                .when(!active, (el) => el.font_medium())
                 .text_color(indent ? t.muted : t.foreground)
                 .child(titleText),
             )
@@ -557,7 +581,7 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
             .when(indent && Boolean(row.via), (el) => el.child(quietChip(t, K, row.via, { mono: true, font })))
             .child(div().flex_1().min_w(4))
             .when(Boolean(relTime), (el) =>
-              el.child(K.withMono(font, div().flex_none().text_size(10.5).text_color(row.unread ? t.muted : t.dim).child(relTime))),
+              el.child(K.withMono(font, div().flex_none().text_size(10.5).text_color(t.dim).child(relTime))),
             ),
         )
         .child(
@@ -566,21 +590,16 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
             .min_w(0)
             .gap(6)
             .items_center()
-            .when(Boolean(prev.status), (el) => el.child(statusChip(t, K, prev.status, prev.statusTone, true)))
             .child(
               div()
                 .flex_1()
                 .min_w(0)
                 .truncate()
                 .text_size(12)
-                .text_color(row.unread ? t.muted : t.dim)
+                .text_color(t.dim)
                 .child(prev.text || subFallback || `${row.count} messages`),
             )
-            .when(Boolean(row.wake), (el) => el.child(wakeMark(t, font, K, row.wake.address)))
-            .when(!row.wake && row.count > 0, (el) =>
-              el.child(K.withMono(font, div().flex_none().text_size(10.5).text_color(row.unread ? t.accent : t.dim).child(String(row.count)))),
-            )
-            .when(row.unread, (el) => el.child(div().size(7).flex_none().rounded_full().bg(t.accent))),
+            .when(Boolean(row.wake), (el) => el.child(wakeMark(t, font, K, row.wake.address))),
         ),
     );
 }
@@ -610,8 +629,14 @@ export function computerList(view, t, font, K, sections, localOpen) {
   }
   const showLocal = localOpen || sections.filter === "local";
   if (sections.local.length) {
+    const livePairCount = sections.local.filter((r) => r.me?.live && !r.peer?.exited).length;
+    const localCountText = livePairCount === sections.local.length
+      ? `${sections.local.length} live`
+      : livePairCount > 0
+        ? `${livePairCount} live · ${sections.local.length}`
+        : String(sections.local.length);
     items.push(
-      sectionLabel(t, font, K, "local", "LOCAL PAIRS", `${sections.local.length} live`, {
+      sectionLabel(t, font, K, "local", "LOCAL PAIRS", localCountText, {
         first: !hadSection,
         onClick: sections.filter === "local" ? null : (_e, cx) => view.toggleLocal(cx),
         open: sections.filter === "local" ? null : showLocal,
@@ -756,11 +781,12 @@ export function threadHeader(view, t, font, K, {
   me = null,
   peer = null,
   jump = null,
+  live = null,
   hasMessages = false,
   onBack,
   onPeek = null,
 }) {
-  const meta = threadHeaderMeta({ mode, row, thread, me, peer, jump });
+  const meta = threadHeaderMeta({ mode, row, thread, me, peer, jump, live });
   const badge = mode === "remote" && row
     ? rowBadge(t, font, K, row, 26, 7)
     : K.programBadge(t, font, peer?.peerProgram || me?.programKey, peer?.peerProgramObj || me?.program, 26, 7);
@@ -774,6 +800,9 @@ export function threadHeader(view, t, font, K, {
         .child(div().min_w(0).truncate().text_size(12.5).font_medium().text_color(t.muted).child(meta.pairTitle.left))
         .child(svg(`${K.MOD}/icons/arrow-left-right.svg`).size(11).flex_none().text_color(t.dim))
         .child(div().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(meta.pairTitle.right))
+        .when(Boolean(meta.pairTitle.rightAddress), (el) =>
+          el.child(quietChip(t, K, meta.pairTitle.rightAddress, { mono: true, font })),
+        )
     : div()
         .w_full()
         .min_w(0)
@@ -862,6 +891,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
   const selectedId = view.selMsgId || visible[visible.length - 1]?.id || null;
   const items = [];
   const msgIndex = new Map();
+  const expandKeys = new Map();
 
   if (hiddenCount > 0) {
     items.push(
@@ -904,6 +934,8 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     const parsed = parseStructuredMessage(m.text);
     const bodyText = parsed.structured ? parsed.body : (m.text || "");
     const headerStrip = structuredHeaderStrip(t, font, K, parsed, name);
+    const expandKey = `${thread?.id || "remote"}:${m.id || i}:${i}`;
+    if (clipLongMessage(bodyText).truncated) expandKeys.set(m.id, expandKey);
     const via = m.via
       ? [`via ${m.via.address}`, m.via.name, m.sequence !== null && m.sequence !== undefined ? `seq ${m.sequence}` : null].filter(Boolean).join(" · ")
       : null;
@@ -938,16 +970,18 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
           .when(Boolean(m.fromAgentType), (x) =>
             x.child(div().flex_none().text_size(10.5).text_color(t.dim).child(m.fromAgentType)),
           )
-          .when(Boolean(m.isUrgent), (x) => x.child(statusChip(t, K, "urgent", "danger", true)))
+          .when(Boolean(m.isUrgent), (x) =>
+            x.child(div().flex_none().text_size(10.5).font_medium().text_color(t.blocked ?? t.ansi1 ?? t.muted).child("urgent")),
+          )
           .child(K.withMono(font, div().flex_none().text_size(10.5).text_color(t.dim).child(formatClock(m.ts))))
       : null;
 
     const card = v_flex()
       .id(`chats-rmsg-${i}`)
       .max_w_full()
-      .px(13)
-      .py(10)
-      .rounded(10)
+      .px(16)
+      .py(13)
+      .rounded(12)
       .bg(cardBg)
       .border_1()
       .border_color(cardBorder)
@@ -958,7 +992,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
         messageParagraphs(view, t, font, K, bodyText, {
           selfNames,
           mentionHighlight: true,
-          expandKey: `${thread?.id || "remote"}:${m.id || i}`,
+          expandKey,
         }),
       )
       .when(Boolean(m.partial), (el) =>
@@ -1001,8 +1035,8 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
 
     const col = v_flex()
       .min_w(0)
+      .max_w(640)
       .when(isChannel, (el) => el.flex_1())
-      .when(!isChannel, (el) => el.max_w("86%"))
       .gap(4)
       .when(rightSide, (el) => el.items_end())
       .when(!rightSide, (el) => el.items_start())
@@ -1014,11 +1048,12 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     items.push(
       h_flex()
         .w_full()
-        .when(!sameAsPrev && i > 0 && !dayBreak, (el) => el.mt(12))
-        .when(sameAsPrev, (el) => el.mt(3))
-        .when(rightSide, (el) => el.justify_end())
-        .when(!rightSide, (el) => el.justify_start())
-        .gap(9)
+        .when(!sameAsPrev && i > 0 && !dayBreak, (el) => el.mt(14))
+        .when(sameAsPrev, (el) => el.mt(6))
+        .when(!isChannel && rightSide, (el) => el.pl(28).justify_end())
+        .when(!isChannel && !rightSide, (el) => el.pr(28).justify_start())
+        .when(isChannel, (el) => el.justify_start())
+        .gap(10)
         .items_start()
         .when(!rightSide, (el) => el.child(avatarSlot).child(col))
         .when(rightSide, (el) => el.child(col).child(avatarSlot)),
@@ -1027,6 +1062,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
 
   view.msgRowIndex = msgIndex;
   view.visibleMsgIds = visible.map((m) => m.id);
+  view.visibleMsgExpandKeys = expandKeys;
 
   return v_flex()
     .id("chats-remote-stream")

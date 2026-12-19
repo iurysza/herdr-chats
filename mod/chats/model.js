@@ -244,22 +244,157 @@ export function isHumanParticipant(id, addr = null) {
   return !a || a === "human";
 }
 
+const SLUG_ACRONYMS = new Map([
+  ["ui", "UI"],
+  ["ux", "UX"],
+  ["api", "API"],
+  ["cli", "CLI"],
+  ["id", "ID"],
+  ["pr", "PR"],
+  ["db", "DB"],
+  ["mcp", "MCP"],
+  ["qa", "QA"],
+  ["oom", "OOM"],
+  ["hc", "hc"],
+  ["pi", "Pi"],
+  ["ios", "iOS"],
+  ["macos", "macOS"],
+  ["ssh", "SSH"],
+  ["url", "URL"],
+  ["json", "JSON"],
+  ["css", "CSS"],
+  ["html", "HTML"],
+  ["svg", "SVG"],
+  ["sdk", "SDK"],
+  ["ci", "CI"],
+]);
+
+/** Format a lowercase kebab/snake slug (`chat-ui-polish` -> `Chat UI Polish`) while leaving mixed-case names intact. */
+export function formatSlugLabel(raw) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (!s) return "";
+  if (/\s/.test(s) || /[A-Z]/.test(s)) return s;
+  const parts = s.split(/[-_]+/).filter(Boolean);
+  if (parts.length <= 1) return SLUG_ACRONYMS.get(s.toLowerCase()) || (s[0].toUpperCase() + s.slice(1));
+  return parts
+    .map((w) => SLUG_ACRONYMS.get(w.toLowerCase()) || (w[0].toUpperCase() + w.slice(1)))
+    .join(" ");
+}
+
+function normalizeNameForCompare(name) {
+  return String(name || "")
+    .replace(/^[^A-Za-z0-9]+/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function isRealSlug(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s.length > 48 || /\s/.test(s)) return false;
+  if (/^(?:crd|tsk|msg)_/i.test(s) || /^\d+$/.test(s)) return false;
+  return /^[a-z0-9][a-z0-9._-]*$/i.test(s) && /[a-z]/i.test(s);
+}
+
+/** Extract a worker task slug from a preview like `[agent-infra] crd_... (t2x0) [chat-ui-polish] ...` or `[integrate-links] Done...`. */
+export function extractWorkerSlugFromPreview(preview) {
+  const s = typeof preview === "string" ? preview.trim() : "";
+  if (!s) return null;
+  // Pattern 1: proj report header with explicit worker tag `[project] crd_... (addr) [worker-slug] ...`
+  const afterAddr = /^\[[^\]\n]{1,48}\]\s+(?:crd_[A-Za-z0-9_-]+\s+)?\([a-z0-9][a-z0-9._-]{1,24}\)\s+\[([^\]\n]{1,48})\]/i.exec(s);
+  if (afterAddr && isRealSlug(afterAddr[1])) return afterAddr[1].trim();
+  // Pattern 2: proj report header WITHOUT worker tag (`[agent-infra] crd_... (t2ww) body`): do not treat project ID as worker name.
+  if (/^\[[^\]\n]{1,48}\]\s+(?:crd_[A-Za-z0-9_-]+\s+)?\([a-z0-9][a-z0-9._-]{1,24}\)/i.test(s)) return null;
+  // Pattern 3: leading `[worker-slug] body` (ignoring `[from ...]`, `[reply ...]`, `[bot task ...]`).
+  const lead = /^\[([^\]\n]{1,48})\]\s+/.exec(s);
+  if (lead && isRealSlug(lead[1])) return lead[1].trim();
+  return null;
+}
+
+/** Extract the worktree branch folder name from a path like `.../dev/worktrees/<repo>/<name>`. */
+export function extractWorktreeName(pathStr) {
+  const s = typeof pathStr === "string" ? pathStr.trim() : "";
+  if (!s) return null;
+  const m = /\/worktrees\/[^/]+\/([^/]+)(?:\/|$)/.exec(s);
+  if (!m || !m[1] || /^\d+$/.test(m[1])) return null;
+  return m[1].trim();
+}
+
+function liveTerminalDisplayName(liveTerm) {
+  if (!liveTerm || typeof liveTerm !== "object") return null;
+  const projTitle =
+    (typeof liveTerm.projTitle === "string" && liveTerm.projTitle.trim()) ||
+    (typeof liveTerm.labels?.["proj.title"] === "string" && liveTerm.labels["proj.title"].trim()) ||
+    (typeof liveTerm.labels?.["project.title"] === "string" && liveTerm.labels["project.title"].trim()) ||
+    "";
+  if (projTitle) return projTitle;
+  const isSubagent = Boolean(liveTerm.isSubagent || liveTerm.parent || liveTerm.labels?.parent || liveTerm.labels?.["project.role"] === "worker");
+  const rawName = typeof liveTerm.rawName === "string" ? liveTerm.rawName.trim() : (typeof liveTerm.name === "string" ? liveTerm.name.trim() : "");
+  if (isSubagent && rawName && !/^\d+$/.test(rawName) && rawName !== liveTerm.address) {
+    return formatSlugLabel(rawName);
+  }
+  return liveTerm.title || liveTerm.name || null;
+}
+
+/**
+ * Resolve a peer's display name, recovering clean worker labels for historical threads whose stored
+ * `name` inherited the parent Lead's tab title (`peerName === meName`).
+ */
+export function resolvePeerDisplayName({ peerAddr, storedPeer, livePeer, peerAlive, myAddr, myName, lastPreview }) {
+  const initial = peerAlive
+    ? (liveTerminalDisplayName(livePeer) || storedPeer?.name || peerAddr)
+    : (storedPeer?.name || peerAddr);
+
+  const normInitial = normalizeNameForCompare(initial);
+  const normMe = normalizeNameForCompare(myName);
+  const collides = Boolean(peerAddr && peerAddr !== myAddr && normMe && normInitial && normInitial === normMe);
+  if (!collides) return initial;
+
+  // (a) Live terminal metadata if available and non-colliding.
+  const liveCandidate = liveTerminalDisplayName(livePeer);
+  if (liveCandidate && normalizeNameForCompare(liveCandidate) !== normMe && liveCandidate !== peerAddr) {
+    return liveCandidate;
+  }
+
+  // (b) Explicit `[slug]` tag in the thread's preview.
+  const slug = extractWorkerSlugFromPreview(lastPreview);
+  if (slug) return formatSlugLabel(slug);
+
+  // (c) Worktree folder basename from stored cwd or session path.
+  const wt = extractWorktreeName(storedPeer?.cwd) || extractWorktreeName(storedPeer?.sessionId);
+  if (wt) return formatSlugLabel(wt);
+
+  // (d) Guaranteed distinct worker fallback.
+  return `Worker ${peerAddr}`;
+}
+
 /** One 1:1 thread seen from one side (`isA`): who the peer is, whether it is still live, and unread state. */
 export function buildPeer(index, thread, isA, liveMap = new Map(), seenMap = {}) {
   const aAddr = thread.aAddress || addressOfParticipant(thread.a);
   const bAddr = thread.bAddress || addressOfParticipant(thread.b);
   const myId = isA ? thread.a : thread.b;
+  const myAddr = isA ? aAddr : bAddr;
   const peerId = isA ? thread.b : thread.a;
   const peerAddr = isA ? bAddr : aAddr;
   const storedMe = index.agents?.[myId] || null;
+  const liveMe = liveMap.get(myAddr) || null;
   const livePeer = liveMap.get(peerAddr) || null;
   const storedPeer = index.agents?.[peerId] || null;
   const external = isExternalBot(storedPeer);
   const peerAlive = !external && Boolean(livePeer) && participantMatchesLive(peerId, storedPeer, livePeer);
   const status = external ? "external" : peerAlive ? (livePeer.status || "idle") : "exited";
-  const name = peerAlive
-    ? (livePeer.title || livePeer.name || storedPeer?.name || peerAddr)
-    : (storedPeer?.name || peerAddr);
+  const myName = liveTerminalDisplayName(liveMe) || storedMe?.name || null;
+  const name = external
+    ? (storedPeer?.name || peerAddr)
+    : resolvePeerDisplayName({
+        peerAddr,
+        storedPeer,
+        livePeer,
+        peerAlive,
+        myAddr,
+        myName,
+        lastPreview: thread.lastPreview || "",
+      });
   const program = peerAlive
     ? (livePeer.programKey || storedPeer?.program || null)
     : (storedPeer?.program || null);
@@ -284,6 +419,30 @@ export function buildPeer(index, thread, isA, liveMap = new Map(), seenMap = {})
     lastPreview: thread.lastPreview || "",
     unread,
   };
+}
+
+/** Partition a focused agent's peers into active (live / bots) and exited threads. */
+export function partitionPeers(peers) {
+  const active = [];
+  const exited = [];
+  for (const p of Array.isArray(peers) ? peers : []) {
+    if (p?.exited) exited.push(p);
+    else active.push(p);
+  }
+  return { active, exited };
+}
+
+/**
+ * Default landing view for the "This agent" scope:
+ * Never auto-open an Exited worker thread. Only auto-open directly when there is 1 single active peer.
+ */
+export function defaultPeerLanding(peers) {
+  const list = Array.isArray(peers) ? peers : [];
+  const { active } = partitionPeers(list);
+  if (list.length === 1 && active.length === 1) {
+    return { showList: false, threadId: active[0].threadId };
+  }
+  return { showList: true, threadId: null };
 }
 
 export function peersForAgent(index, address, liveMap = new Map(), seenMap = {}) {
@@ -443,7 +602,7 @@ export function chordHeld(modifiers) {
 export const SCOPE_TERMINAL = "terminal";
 export const SCOPE_COMPUTER = "computer";
 export const SCOPES = [
-  { id: SCOPE_TERMINAL, label: "This terminal" },
+  { id: SCOPE_TERMINAL, label: "This agent" },
   { id: SCOPE_COMPUTER, label: "My Computer" },
 ];
 export const FILTERS = [
@@ -544,7 +703,7 @@ export function localRows(index, liveMap = new Map(), seenMap = {}, { focusAddre
     const liveMe = (meIsA ? aLive : bLive) ? liveMap.get(myAddr) : null;
     const me = {
       address: myAddr,
-      name: liveMe?.title || liveMe?.name || peer.myStoredName || myAddr,
+      name: liveTerminalDisplayName(liveMe) || peer.myStoredName || myAddr,
       programKey: liveMe?.programKey || peer.myStoredProgram || null,
       program: liveMe?.program || null,
       live: Boolean(liveMe),
@@ -627,12 +786,19 @@ export function computerSections(index, liveMap = new Map(), seenMap = {}, { fil
   const counts = {};
   for (const f of FILTERS) counts[f.id] = all.filter((r) => rowMatchesFilter(r, f.id)).length;
   const keep = (r) => rowMatchesFilter(r, filter);
+  const localPairs = local.filter((r) => !r.external && keep(r));
+  // Keep pairs where both sides are live above partially-exited pairs.
+  localPairs.sort((x, y) => {
+    const xBothLive = x.me?.live && !x.peer?.exited ? 1 : 0;
+    const yBothLive = y.me?.live && !y.peer?.exited ? 1 : 0;
+    return (yBothLive - xBothLive) || (y.lastAt - x.lastAt);
+  });
   return {
     filter,
     counts,
     channels: remote.filter((r) => r.kind === "channel" && keep(r)),
     remote: groupByActor([...remote.filter((r) => r.kind === "dm"), ...local.filter((r) => r.external)].filter(keep)),
-    local: local.filter((r) => !r.external && keep(r)),
+    local: localPairs,
   };
 }
 
@@ -809,8 +975,8 @@ export function provenanceRows(message, thread, index = null) {
 // ---------------------------------------------------------------------------------------------
 
 export const BURST_WINDOW_MS = 180_000;
-export const LONG_MSG_CHARS = 500;
-export const LONG_MSG_LINES = 8;
+export const LONG_MSG_CHARS = 360;
+export const LONG_MSG_LINES = 6;
 
 const STATUS_SPEC = {
   done: { label: "done", tone: "done" },
@@ -1032,7 +1198,7 @@ export function clipLongMessage(text, { maxChars = LONG_MSG_CHARS, maxLines = LO
   const full = typeof text === "string" ? text : "";
   const lines = full.split("\n");
   if (full.length <= maxChars && lines.length <= maxLines) {
-    return { truncated: false, preview: full, full, hiddenLines: 0, hiddenChars: 0 };
+    return { truncated: false, preview: full, full, totalLines: lines.length, hiddenLines: 0, hiddenChars: 0 };
   }
   let candidate = lines.length > maxLines ? lines.slice(0, maxLines).join("\n") : full;
   if (candidate.length > maxChars) {
@@ -1048,9 +1214,85 @@ export function clipLongMessage(text, { maxChars = LONG_MSG_CHARS, maxLines = LO
     truncated: hiddenChars > 12 || hiddenLines > 0,
     preview: `${candidate}…`,
     full,
+    totalLines: lines.length,
     hiddenLines,
     hiddenChars,
   };
+}
+
+function isSectionHeadingLine(trimmed) {
+  if (!trimmed || trimmed.length > 84) return false;
+  if (/^#{1,4}\s+\S/.test(trimmed)) return true;
+  if (!trimmed.endsWith(":")) return false;
+  if (/^[-*•]\s/.test(trimmed) || /^\d+\.\s/.test(trimmed)) return false;
+  if (/:\/\//.test(trimmed) || /\.\s/.test(trimmed)) return false;
+  // Require at least one letter so bare timestamps or symbols don't become headings.
+  return /[A-Za-z]/.test(trimmed);
+}
+
+/**
+ * Parse a message body into structured typography blocks:
+ * - `{ kind: "heading", text }` (markdown `# ...` or standalone `Section label:` lines)
+ * - `{ kind: "bullets", items: string[] }` (`- ...`, `* ...`, `• ...`)
+ * - `{ kind: "ordered", items: { num: string, text: string }[] }` (`1. ...`)
+ * - `{ kind: "paragraph", text }`
+ */
+export function parseMessageBlocks(text) {
+  const raw = typeof text === "string" ? text : "";
+  if (!raw.trim()) return [];
+  const blocks = [];
+  let para = [];
+  let bullets = [];
+  let ordered = [];
+
+  const flushPara = () => {
+    if (!para.length) return;
+    blocks.push({ kind: "paragraph", text: para.join("\n") });
+    para = [];
+  };
+  const flushBullets = () => {
+    if (!bullets.length) return;
+    blocks.push({ kind: "bullets", items: bullets });
+    bullets = [];
+  };
+  const flushOrdered = () => {
+    if (!ordered.length) return;
+    blocks.push({ kind: "ordered", items: ordered });
+    ordered = [];
+  };
+  const flushAll = () => { flushPara(); flushBullets(); flushOrdered(); };
+
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushAll();
+      continue;
+    }
+    const bullet = /^\s*[-*•]\s+(.+)$/.exec(line);
+    if (bullet) {
+      flushPara();
+      flushOrdered();
+      bullets.push(bullet[1].trim());
+      continue;
+    }
+    const num = /^\s*(\d+)\.\s+(.+)$/.exec(line);
+    if (num) {
+      flushPara();
+      flushBullets();
+      ordered.push({ num: num[1], text: num[2].trim() });
+      continue;
+    }
+    if (isSectionHeadingLine(trimmed)) {
+      flushAll();
+      blocks.push({ kind: "heading", text: trimmed.replace(/^#{1,4}\s+/, "") });
+      continue;
+    }
+    flushBullets();
+    flushOrdered();
+    para.push(line);
+  }
+  flushAll();
+  return blocks;
 }
 
 /** Compact relative timestamp for list rows (`now`, `4m`, `2h`, `Yesterday`, `Dec 12`). */
@@ -1090,7 +1332,7 @@ export function transportChipLabel(row) {
 }
 
 /** Unified header view-model for any open thread (remote channel/DM, local/bot pair, or terminal peer). */
-export function threadHeaderMeta({ mode, row = null, thread = null, me = null, peer = null, jump = null }) {
+export function threadHeaderMeta({ mode, row = null, thread = null, me = null, peer = null, jump = null, live = null }) {
   if (mode === "remote" && row) {
     const channel = row.kind === "channel";
     const metaParts = channel
@@ -1110,22 +1352,32 @@ export function threadHeaderMeta({ mode, row = null, thread = null, me = null, p
   const activePeer = peer || row?.peer || null;
   const activeMe = me || row?.me || null;
   const external = Boolean(activePeer?.external || row?.external);
-  const exited = Boolean(activePeer?.exited);
-  const canLivePeer = Boolean(activePeer && !exited && !external && activePeer.peerAddress !== "human");
+  const closed = Boolean(activePeer?.exited);
+  const peerLiveNow = Boolean(
+    activePeer &&
+    !closed &&
+    !external &&
+    activePeer.peerAddress &&
+    activePeer.peerAddress !== "human" &&
+    (!live || live.has(activePeer.peerAddress)),
+  );
   const boundary = row?.boundary || (external ? "local→ext" : "local↔local");
-  const kindLabel = activePeer?.peerAddress === "human" ? "Direct" : external ? "Bot" : exited ? "Exited" : "Local hc";
+  const kindLabel = activePeer?.peerAddress === "human" ? "Direct" : external ? "Bot" : closed ? "Closed" : "Local hc";
   const subtitle = [boundaryLabel(boundary), kindLabel].filter(Boolean).join(" · ");
-  const jumpAddress = canLivePeer
-    ? activePeer.peerAddress
-    : (activeMe?.live && activeMe?.address ? activeMe.address : null);
+  // Only expose jump/peek when the target peer terminal is actually live right now (never for closed workers or bots).
+  const jumpAddress = peerLiveNow ? activePeer.peerAddress : null;
+  const peerAddressTag =
+    !external && activePeer?.peerAddress && activePeer.peerAddress !== "human" && activePeer.peerAddress !== activePeer.peerName
+      ? activePeer.peerAddress
+      : null;
   return {
     title: activePeer ? `${activeMe?.name || ""} ⇄ ${activePeer.peerName}`.trim() : (row?.title || "Chat"),
-    pairTitle: activeMe && activePeer ? { left: activeMe.name, right: activePeer.peerName } : null,
+    pairTitle: activeMe && activePeer ? { left: activeMe.name, right: activePeer.peerName, rightAddress: peerAddressTag } : null,
     subtitle,
-    readOnly: external || exited,
-    readOnlyNote: external ? "Read-only · passive capture" : exited ? "Read-only · archived session" : null,
+    readOnly: external || closed,
+    readOnlyNote: external ? "Read-only · passive capture" : closed ? "Read-only · closed session" : null,
     jumpAddress,
-    canPeek: canLivePeer,
+    canPeek: peerLiveNow,
     canBack: true,
   };
 }

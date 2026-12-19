@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendEvent, defaultStoreDir, participantIdFor, readIndex } from "../lib/store.mjs";
+import { appendEvent, cleanDisplayName, defaultStoreDir, participantIdFor, readIndex } from "../lib/store.mjs";
 
 const MAX_TEXT = 4000;
 const DEFAULT_BRIDGE_REF = "grokbot-bridge";
@@ -129,19 +129,6 @@ function detectProgram(info) {
   if (lower.includes("opencode")) return "opencode";
   if (lower === "pi") return "pi";
   return lower;
-}
-
-function cleanDisplayName(info, fallback) {
-  if (!info || typeof info !== "object") return fallback;
-  const where = typeof info.labels?.where === "string" ? info.labels.where.trim() : "";
-  if (where) {
-    const parts = where.split(" / ").map((s) => s.trim()).filter(Boolean);
-    const tail = parts[parts.length - 1];
-    if (tail) return tail;
-  }
-  if (typeof info.name === "string" && info.name.trim()) return info.name.trim();
-  if (typeof info.title === "string" && info.title.trim()) return info.title.trim();
-  return info.address || fallback;
 }
 
 function extractSessionId(info) {

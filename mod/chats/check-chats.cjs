@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, SCOPE_TERMINAL, SCOPE_COMPUTER, FILTERS, defaultScope, otherScope, nextFilter, boundaryLabel, remoteRow, localRows, rowMatchesFilter, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, parseStructuredMessage, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, programDisplayLabel, transportChipLabel, threadHeaderMeta });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, FILTERS, defaultScope, otherScope, nextFilter, boundaryLabel, remoteRow, localRows, rowMatchesFilter, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, programDisplayLabel, transportChipLabel, threadHeaderMeta });`,
 );
 fn(exportsObj);
 
@@ -569,21 +569,23 @@ assert.equal(focusCalls, 1);
     false,
   );
 
-  // Long-message clipping.
+  // Long-message clipping (360 chars / 6 lines threshold).
   const shortClip = U.clipLongMessage("Short note");
   assert.equal(shortClip.truncated, false);
   assert.equal(shortClip.preview, "Short note");
+  assert.equal(shortClip.totalLines, 1);
 
   const longLines = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} with content`).join("\n");
   const clippedLines = U.clipLongMessage(longLines);
   assert.equal(clippedLines.truncated, true);
-  assert.equal(clippedLines.hiddenLines, 4);
+  assert.equal(clippedLines.totalLines, 12);
+  assert.equal(clippedLines.hiddenLines, 6);
   assert.ok(clippedLines.preview.endsWith("…"));
 
-  const longChars = "word ".repeat(140).trim();
+  const longChars = "word ".repeat(120).trim();
   const clippedChars = U.clipLongMessage(longChars);
   assert.equal(clippedChars.truncated, true);
-  assert.ok(clippedChars.preview.length <= 505);
+  assert.ok(clippedChars.preview.length <= 365);
   assert.ok(clippedChars.hiddenChars > 100);
 
   // Relative timestamps & transport chips.
@@ -597,18 +599,54 @@ assert.equal(focusCalls, 1);
   assert.equal(U.transportChipLabel({ transport: "grokbot-webhook", external: true }), "Bot");
   assert.equal(U.transportChipLabel({ transport: "hc", peer: { peerProgram: "claude" } }), "Claude");
 
-  // Unified thread header view-model.
+  // Unified thread header view-model: jump only when target terminal is live right now (never for bots or closed workers).
+  const liveTerms = new Map([
+    ["t28c", { address: "t28c" }],
+    ["t14", { address: "t14" }],
+  ]);
   const botHdr = U.threadHeaderMeta({
     mode: "local",
     row: { boundary: "local->ext", external: true },
     me: { name: "Agent Infra Lead", address: "t28c", live: true },
     peer: { peerName: "Grok Bot", peerAddress: "grokbot", external: true, exited: false },
+    live: liveTerms,
   });
   assert.equal(botHdr.subtitle, "local→ext · Bot");
   assert.equal(botHdr.readOnly, true);
   assert.equal(botHdr.readOnlyNote, "Read-only · passive capture");
-  assert.equal(botHdr.jumpAddress, "t28c");
+  assert.equal(botHdr.jumpAddress, null);
   assert.equal(botHdr.canPeek, false);
+
+  const closedHdr = U.threadHeaderMeta({
+    mode: "peers",
+    me: { name: "👑 Agent Infra Lead", address: "t28c", live: true },
+    peer: { peerName: "Chat UI Polish", peerAddress: "t2x0", external: false, exited: true },
+    live: liveTerms,
+  });
+  assert.equal(closedHdr.subtitle, "local↔local · Closed");
+  assert.equal(closedHdr.readOnly, true);
+  assert.equal(closedHdr.readOnlyNote, "Read-only · closed session");
+  assert.equal(closedHdr.jumpAddress, null);
+  assert.equal(closedHdr.canPeek, false);
+  assert.equal(closedHdr.pairTitle.rightAddress, "t2x0");
+
+  const livePeerHdr = U.threadHeaderMeta({
+    mode: "peers",
+    me: { name: "Lead", address: "t28c", live: true },
+    peer: { peerName: "Reviewer", peerAddress: "t14", external: false, exited: false },
+    live: liveTerms,
+  });
+  assert.equal(livePeerHdr.jumpAddress, "t14");
+  assert.equal(livePeerHdr.canPeek, true);
+
+  const stalePeerHdr = U.threadHeaderMeta({
+    mode: "peers",
+    me: { name: "Lead", address: "t28c", live: true },
+    peer: { peerName: "Ghost", peerAddress: "t999", external: false, exited: false },
+    live: liveTerms,
+  });
+  assert.equal(stalePeerHdr.jumpAddress, null);
+  assert.equal(stalePeerHdr.canPeek, false);
 
   const chanHdr = U.threadHeaderMeta({
     mode: "remote",
@@ -624,6 +662,107 @@ assert.equal(focusCalls, 1);
   // Self-contained SVG icon checks for new icons.
   for (const icon of ["info.svg", "terminal.svg", "chevron-up.svg"]) {
     assert.equal(fs.existsSync(path.join(__dirname, "icons", icon)), true);
+  }
+}
+
+// 11. Historical worker name recovery, active/closed partitioning, This agent scope, and structured message blocks.
+{
+  const U = exportsObj;
+
+  // Scope label uses "This agent" (never "This terminal").
+  assert.deepEqual(U.SCOPES.map((s) => s.label), ["This agent", "My Computer"]);
+
+  // Historical worker threads whose stored name collided with the parent Lead name recover clean worker labels.
+  const leadIdx = parseIndex(JSON.stringify({
+    version: 1,
+    updatedAt: 9000,
+    agents: {
+      "t28c@66430": { id: "t28c@66430", address: "t28c", fgPid: 66430, name: "👑 Agent Infra Lead", program: "pi", turn: 100 },
+      t2x0: { id: "t2x0", address: "t2x0", fgPid: null, name: "👑 Agent Infra Lead", program: "pi", cwd: "/Users/me/dev/personal/tools/agents2", turn: 1 },
+      t2wz: { id: "t2wz", address: "t2wz", fgPid: null, name: "👑 Agent Infra Lead", program: "pi", cwd: "/Users/me/dev/worktrees/agents2/agents2-skill-categories", turn: 1 },
+      t2wf: { id: "t2wf", address: "t2wf", fgPid: null, name: "👑 Agent Infra Lead", program: "pi", cwd: "/Users/me/dev/worktrees/agents2/coordinated-apply", turn: 1 },
+      t2ww: { id: "t2ww", address: "t2ww", fgPid: null, name: "👑 Agent Infra Lead", program: "pi", cwd: "/Users/me/dev/personal/tools/agents2", turn: 1 },
+      grokbot: { id: "grokbot", address: "grokbot", fgPid: null, name: "Grok Bot", program: "grokbot" },
+    },
+    threads: {
+      "t28c@66430--t2x0": { id: "t28c@66430--t2x0", a: "t28c@66430", b: "t2x0", count: 1, lastAt: 9000, lastFrom: "t2x0", lastPreview: "[agent-infra] crd_01MA70 (t2x0) [chat-ui-polish] Committed 1d5195a" },
+      "t28c@66430--t2wz": { id: "t28c@66430--t2wz", a: "t28c@66430", b: "t2wz", count: 1, lastAt: 8000, lastFrom: "t2wz", lastPreview: "[agent-infra] crd_01MA6Z (t2wz) [agents2-skill-categories] Standardized" },
+      "t28c@66430--t2wf": { id: "t28c@66430--t2wf", a: "t28c@66430", b: "t2wf", count: 1, lastAt: 7000, lastFrom: "t28c@66430", lastPreview: "[from Lead t28c] Pushed all repos" },
+      "t28c@66430--t2ww": { id: "t28c@66430--t2ww", a: "t28c@66430", b: "t2ww", count: 1, lastAt: 6000, lastFrom: "t2ww", lastPreview: "[agent-infra] crd_01MA6Z (t2ww) Implemented lean worker trim" },
+      "grokbot--t28c@66430": { id: "grokbot--t28c@66430", a: "grokbot", b: "t28c@66430", count: 1, lastAt: 5000, lastFrom: "grokbot", lastPreview: "[talkto] done" },
+    },
+  }));
+  const leadLive = new Map([
+    ["t28c", { address: "t28c", name: "👑 Agent Infra Lead", title: "👑 Agent Infra Lead", status: "done", isAgent: true, isShell: false, fgPid: 66430, programKey: "pi", turn: 120 }],
+  ]);
+  const leadPeers = peersForAgent(leadIdx, "t28c", leadLive, {});
+  const byAddr = new Map(leadPeers.map((p) => [p.peerAddress, p]));
+  assert.equal(byAddr.get("t2x0").peerName, "Chat UI Polish");
+  assert.equal(byAddr.get("t2wz").peerName, "Agents2 Skill Categories");
+  assert.equal(byAddr.get("t2wf").peerName, "Coordinated Apply");
+  assert.equal(byAddr.get("t2ww").peerName, "Worker t2ww");
+  assert.equal(byAddr.get("grokbot").peerName, "Grok Bot");
+  assert.ok(leadPeers.every((p) => p.peerName !== "👑 Agent Infra Lead"));
+
+  // Active vs Closed partitioning + default landing (never auto-opens Closed workers).
+  const part = U.partitionPeers(leadPeers);
+  assert.deepEqual(part.active.map((p) => p.peerAddress), ["grokbot"]);
+  assert.equal(part.exited.length, 4);
+  assert.deepEqual(U.defaultPeerLanding(leadPeers), { showList: true, threadId: null });
+  assert.deepEqual(U.defaultPeerLanding([byAddr.get("t2x0")]), { showList: true, threadId: null });
+  assert.deepEqual(U.defaultPeerLanding([byAddr.get("grokbot")]), { showList: false, threadId: "grokbot--t28c@66430" });
+
+  // LOCAL PAIRS in My Computer sorts both-live pairs above partially-closed pairs.
+  const mixIdx = parseIndex(JSON.stringify({
+    version: 1,
+    updatedAt: 9000,
+    agents: {
+      "t1@10": { address: "t1", fgPid: 10, name: "Lead", program: "pi" },
+      "t2@20": { address: "t2", fgPid: 20, name: "LivePeer", program: "claude" },
+      t3: { address: "t3", fgPid: null, name: "ClosedWorker", program: "pi" },
+    },
+    threads: {
+      "t1@10--t2@20": { id: "t1@10--t2@20", a: "t1@10", b: "t2@20", count: 2, lastAt: 5000, lastFrom: "t2@20", lastPreview: "hi" },
+      "t1@10--t3": { id: "t1@10--t3", a: "t1@10", b: "t3", count: 1, lastAt: 9000, lastFrom: "t3", lastPreview: "done" },
+    },
+  }));
+  const mixLive = new Map([
+    ["t1", { address: "t1", name: "Lead", title: "Lead", status: "idle", isAgent: true, fgPid: 10, programKey: "pi" }],
+    ["t2", { address: "t2", name: "LivePeer", title: "LivePeer", status: "working", isAgent: true, fgPid: 20, programKey: "claude" }],
+  ]);
+  const mixSecs = U.computerSections(mixIdx, mixLive, {}, { now: 10_000 });
+  assert.deepEqual(mixSecs.local.map((r) => r.threadId), ["t1@10--t2@20", "t1@10--t3"]);
+
+  // Structured message block parser: headings, unordered bullets, ordered lists, and paragraphs.
+  const sampleReport = [
+    "Audited all 27 skills in agent-skills.",
+    "",
+    "Tagged (2 previously missing):",
+    "- skills/better-ui/SKILL.md -> visual-media",
+    "- skills/implicit-state-machines/SKILL.md -> development",
+    "",
+    "Moved: none (no personal-apps skills exist).",
+    "",
+    "Verification:",
+    "1. check.sh passed",
+    "2. frontmatter valid",
+  ].join("\n");
+  const parsedBlocks = U.parseMessageBlocks(sampleReport);
+  assert.deepEqual(parsedBlocks, [
+    { kind: "paragraph", text: "Audited all 27 skills in agent-skills." },
+    { kind: "heading", text: "Tagged (2 previously missing):" },
+    { kind: "bullets", items: ["skills/better-ui/SKILL.md -> visual-media", "skills/implicit-state-machines/SKILL.md -> development"] },
+    { kind: "paragraph", text: "Moved: none (no personal-apps skills exist)." },
+    { kind: "heading", text: "Verification:" },
+    { kind: "ordered", items: [{ num: "1", text: "check.sh passed" }, { num: "2", text: "frontmatter valid" }] },
+  ]);
+
+  // UI invariants: no "This terminal", no "Exited"/"EXITED" user strings, no unread/status dots or statusChip in UI files.
+  const uniSrc = fs.readFileSync(path.join(__dirname, "unified.js"), "utf8");
+  for (const uiFile of [mainSrc, uniSrc]) {
+    assert.doesNotMatch(uiFile, /"This terminal"|"THIS TERMINAL"/);
+    assert.doesNotMatch(uiFile, /"Exited"|"EXITED"|"exited"/);
+    assert.doesNotMatch(uiFile, /statusChip|statusColor/);
   }
 }
 
