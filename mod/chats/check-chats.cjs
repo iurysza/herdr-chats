@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, SCOPE_TERMINAL, SCOPE_COMPUTER, FILTERS, defaultScope, otherScope, nextFilter, boundaryLabel, remoteRow, localRows, rowMatchesFilter, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, SCOPE_TERMINAL, SCOPE_COMPUTER, FILTERS, defaultScope, otherScope, nextFilter, boundaryLabel, remoteRow, localRows, rowMatchesFilter, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, parseStructuredMessage, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, programDisplayLabel, transportChipLabel, threadHeaderMeta });`,
 );
 fn(exportsObj);
 
@@ -448,6 +448,182 @@ assert.equal(focusCalls, 1);
   assert.doesNotMatch(uniSrc, /from "herdr"/);
   for (const src of [uniSrc, mainSrc, fs.readFileSync(path.join(__dirname, "model.js"), "utf8")]) {
     assert.doesNotMatch(src, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i); // no baked-in server or participant ID
+  }
+}
+
+// 10. Structured message parser, sender burst grouping, long-message clipping, relative time & header view-model.
+{
+  const U = exportsObj;
+
+  // Structured agent status/report prefixes.
+  const p1 = U.parseStructuredMessage("[talkto-grokbot-fix] needs-iury Agent Infra Lead: Live fix deployed");
+  assert.deepEqual(p1, {
+    structured: true,
+    tag: "talkto-grokbot-fix",
+    status: "needs-iury",
+    statusTone: "warn",
+    senderLabel: "Agent Infra Lead",
+    cardId: null,
+    body: "Live fix deployed",
+  });
+
+  const p2 = U.parseStructuredMessage("[talkto-self-host] done Agent Infra Lead: Self-hosted TalkTo is LIVE");
+  assert.equal(p2.structured, true);
+  assert.equal(p2.tag, "talkto-self-host");
+  assert.equal(p2.status, "done");
+  assert.equal(p2.statusTone, "done");
+  assert.equal(p2.senderLabel, "Agent Infra Lead");
+  assert.equal(p2.body, "Self-hosted TalkTo is LIVE");
+
+  const p3 = U.parseStructuredMessage("[ihp1] blocked Could not read file");
+  assert.equal(p3.status, "blocked");
+  assert.equal(p3.statusTone, "danger");
+  assert.equal(p3.senderLabel, null);
+  assert.equal(p3.body, "Could not read file");
+
+  const p4 = U.parseStructuredMessage("[build-9] in_progress Running test suite");
+  assert.equal(p4.status, "in progress");
+  assert.equal(p4.statusTone, "info");
+  assert.equal(p4.body, "Running test suite");
+
+  const p5 = U.parseStructuredMessage("[agent-infra] crd_01MA70R13D82D7ZXYZFV9RT42V (t2ws) Polish complete");
+  assert.deepEqual(p5, {
+    structured: true,
+    tag: "agent-infra",
+    status: null,
+    statusTone: null,
+    senderLabel: "t2ws",
+    cardId: "crd_01MA70R13D82D7ZXYZFV9RT42V",
+    body: "Polish complete",
+  });
+
+  const p6 = U.parseStructuredMessage("[reply agent-infra task:pi-voice-review-fixes status:done] Committed e8d756f");
+  assert.equal(p6.structured, true);
+  assert.equal(p6.tag, "pi-voice-review-fixes");
+  assert.equal(p6.status, "done");
+  assert.equal(p6.statusTone, "done");
+  assert.equal(p6.body, "Committed e8d756f");
+
+  const p7 = U.parseStructuredMessage("[from chief task:pi-voice card:crd_01M9ZV] Iury asked for an update");
+  assert.equal(p7.structured, true);
+  assert.equal(p7.tag, "pi-voice");
+  assert.equal(p7.cardId, "crd_01M9ZV");
+  assert.equal(p7.body, "Iury asked for an update");
+
+  const p8 = U.parseStructuredMessage("[bot task 12] Check logs");
+  assert.equal(p8.structured, true);
+  assert.equal(p8.tag, "bot task 12");
+  assert.equal(p8.status, null);
+  assert.equal(p8.body, "Check logs");
+
+  // Prose colon heading words are not misread as sender names.
+  const p9 = U.parseStructuredMessage("[deploy] done Note: check metrics");
+  assert.equal(p9.senderLabel, null);
+  assert.equal(p9.body, "Note: check metrics");
+
+  // Plain conversational messages and markdown links stay completely untouched.
+  const plain = U.parseStructuredMessage("Hey Clanker-Zero, hello from clankerpod!");
+  assert.equal(plain.structured, false);
+  assert.equal(plain.body, "Hey Clanker-Zero, hello from clankerpod!");
+
+  const mdLink = U.parseStructuredMessage("[docs](https://example.com) updated");
+  assert.equal(mdLink.structured, false);
+  assert.equal(mdLink.body, "[docs](https://example.com) updated");
+
+  // cleanPreview strips structured prefixes for list rows.
+  const cp = U.cleanPreview("[talkto-grokbot-fix] needs-iury Agent Infra Lead: Live fix\ndeployed");
+  assert.equal(cp.status, "needs-iury");
+  assert.equal(cp.statusTone, "warn");
+  assert.equal(cp.text, "Live fix deployed");
+
+  // Sender burst grouping within 3-minute window.
+  const baseTs = new Date(2026, 11, 19, 10, 0, 0).getTime();
+  const bounds = dayBounds(baseTs);
+  const burstMsgs = [
+    { id: "m1", from: "a", ts: baseTs, outbound: false, wakes: [] },
+    { id: "m2", from: "a", ts: baseTs + 60_000, outbound: false, wakes: [] }, // same burst (1m later)
+    { id: "m3", from: "a", ts: baseTs + 300_000, outbound: false, wakes: [] }, // new burst (4m after m2)
+    { id: "m4", from: "b", ts: baseTs + 310_000, outbound: true, wakes: [] }, // sender changed
+    { id: "m5", from: "b", ts: baseTs + 86_400_000, outbound: true, wakes: [] }, // next day
+  ];
+  const ann = U.annotateMessageBursts(burstMsgs, bounds);
+  assert.equal(ann[0].dayBreak, true);
+  assert.equal(ann[0].isFirstInBurst, true);
+  assert.equal(ann[0].isLastInBurst, false);
+  assert.equal(ann[1].sameAsPrev, true);
+  assert.equal(ann[1].isFirstInBurst, false);
+  assert.equal(ann[1].isLastInBurst, true);
+  assert.equal(ann[2].sameAsPrev, false);
+  assert.equal(ann[2].isFirstInBurst, true);
+  assert.equal(ann[3].sameAsPrev, false);
+  assert.equal(ann[4].dayBreak, true);
+  assert.equal(ann[4].sameAsPrev, false);
+
+  // Wake receipt on previous message breaks burst so chips breathe cleanly.
+  assert.equal(
+    U.isSameSenderBurst(
+      { from: "a", ts: baseTs, outbound: false, wakes: [{ id: "w1" }] },
+      { from: "a", ts: baseTs + 10_000, outbound: false, wakes: [] },
+      bounds,
+    ),
+    false,
+  );
+
+  // Long-message clipping.
+  const shortClip = U.clipLongMessage("Short note");
+  assert.equal(shortClip.truncated, false);
+  assert.equal(shortClip.preview, "Short note");
+
+  const longLines = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} with content`).join("\n");
+  const clippedLines = U.clipLongMessage(longLines);
+  assert.equal(clippedLines.truncated, true);
+  assert.equal(clippedLines.hiddenLines, 4);
+  assert.ok(clippedLines.preview.endsWith("…"));
+
+  const longChars = "word ".repeat(140).trim();
+  const clippedChars = U.clipLongMessage(longChars);
+  assert.equal(clippedChars.truncated, true);
+  assert.ok(clippedChars.preview.length <= 505);
+  assert.ok(clippedChars.hiddenChars > 100);
+
+  // Relative timestamps & transport chips.
+  assert.equal(U.formatRelativeTime(baseTs - 20_000, baseTs), "now");
+  assert.equal(U.formatRelativeTime(baseTs - 4 * 60_000, baseTs), "4m");
+  assert.equal(U.formatRelativeTime(baseTs - 2 * 3_600_000, baseTs), "2h");
+  assert.equal(U.formatRelativeTime(baseTs - 86_400_000, baseTs), "Yesterday");
+  assert.equal(U.programDisplayLabel("pi"), "Pi");
+  assert.equal(U.programDisplayLabel("grokbot"), "Bot");
+  assert.equal(U.transportChipLabel({ transport: "talkto" }), "TalkTo");
+  assert.equal(U.transportChipLabel({ transport: "grokbot-webhook", external: true }), "Bot");
+  assert.equal(U.transportChipLabel({ transport: "hc", peer: { peerProgram: "claude" } }), "Claude");
+
+  // Unified thread header view-model.
+  const botHdr = U.threadHeaderMeta({
+    mode: "local",
+    row: { boundary: "local->ext", external: true },
+    me: { name: "Agent Infra Lead", address: "t28c", live: true },
+    peer: { peerName: "Grok Bot", peerAddress: "grokbot", external: true, exited: false },
+  });
+  assert.equal(botHdr.subtitle, "local→ext · Bot");
+  assert.equal(botHdr.readOnly, true);
+  assert.equal(botHdr.readOnlyNote, "Read-only · passive capture");
+  assert.equal(botHdr.jumpAddress, "t28c");
+  assert.equal(botHdr.canPeek, false);
+
+  const chanHdr = U.threadHeaderMeta({
+    mode: "remote",
+    row: { kind: "channel", title: "#General", memberCount: 4, boundary: "ext->local" },
+    thread: { serverName: "podA" },
+    jump: { address: "t204", live: true },
+  });
+  assert.equal(chanHdr.title, "#General");
+  assert.equal(chanHdr.subtitle, "podA · 4 seen · ext→local");
+  assert.equal(chanHdr.jumpAddress, "t204");
+  assert.equal(chanHdr.readOnly, true);
+
+  // Self-contained SVG icon checks for new icons.
+  for (const icon of ["info.svg", "terminal.svg", "chevron-up.svg"]) {
+    assert.equal(fs.existsSync(path.join(__dirname, "icons", icon)), true);
   }
 }
 
