@@ -176,7 +176,15 @@ export function participantMatchesLive(participantId, storedAgent, live) {
  */
 export function parseThread(raw, homeDir = "") {
   if (!raw || typeof raw !== "string") return [];
+  const state = createThreadState(homeDir);
+  feedThread(state, parseJsonLines(raw));
+  return threadMessages(state);
+}
+
+/** JSONL text -> parsed objects, skipping blank and malformed lines. */
+export function parseJsonLines(raw) {
   const entries = [];
+  if (!raw || typeof raw !== "string") return entries;
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
@@ -185,51 +193,175 @@ export function parseThread(raw, homeDir = "") {
       if (obj && typeof obj === "object") entries.push(obj);
     } catch { /* skip malformed line */ }
   }
+  return entries;
+}
 
-  const out = [];
-  let pendingPuts = [];
+/**
+ * Resumable `parseThread`: finished messages stay in `out` (stable objects, so per-message memos
+ * survive appends) and `put`s still waiting for a following message sit in `pendingPuts`.
+ * Feeding entries in any number of batches gives exactly what one `parseThread` over all of them gives.
+ */
+export function createThreadState(homeDir = "") {
+  return { homeDir, out: [], pendingPuts: [] };
+}
 
-  const flushPuts = () => {
-    for (const p of pendingPuts) {
-      out.push({
-        ...p,
-        text: p.text || (p.attachment?.name ? `Sent file ${p.attachment.name}` : "Sent file"),
-        attachments: p.attachment ? [p.attachment] : [],
-      });
-    }
-    pendingPuts = [];
-  };
+const standalonePutCache = new WeakMap();
+function standalonePut(p) {
+  let msg = standalonePutCache.get(p);
+  if (!msg) {
+    msg = {
+      ...p,
+      text: p.text || (p.attachment?.name ? `Sent file ${p.attachment.name}` : "Sent file"),
+      attachments: p.attachment ? [p.attachment] : [],
+    };
+    standalonePutCache.set(p, msg);
+  }
+  return msg;
+}
 
+export function feedThread(state, entries) {
   for (const entry of entries) {
     if (entry.kind === "put" && entry.attachment) {
-      pendingPuts.push(entry);
+      state.pendingPuts.push(entry);
       continue;
     }
     const matching = [];
-    const leftover = [];
-    for (const p of pendingPuts) {
+    for (const p of state.pendingPuts) {
       if (p.from === entry.from && Math.abs((entry.ts || 0) - (p.ts || 0)) <= PUT_MERGE_WINDOW_MS) {
         matching.push(p.attachment);
       } else {
-        leftover.push(p);
+        state.out.push(standalonePut(p));
       }
     }
-    pendingPuts = leftover;
-    flushPuts();
+    state.pendingPuts = [];
     const explicit = [
       ...matching,
       ...(entry.attachment ? [entry.attachment] : []),
     ];
     const seenPaths = new Set(explicit.map((a) => a?.path).filter(Boolean));
-    const inlineImgs = extractInlineImages(entry.text, homeDir).filter((a) => !seenPaths.has(a.path));
-    out.push({
+    const inlineImgs = extractInlineImages(entry.text, state.homeDir).filter((a) => !seenPaths.has(a.path));
+    state.out.push({
       ...entry,
       attachments: [...explicit, ...inlineImgs],
     });
   }
-  flushPuts();
-  return out;
+  return state;
 }
+
+/** The thread as drawn now: a fresh array (so identity marks a change), finished messages first. */
+export function threadMessages(state) {
+  return state.pendingPuts.length ? [...state.out, ...state.pendingPuts.map(standalonePut)] : state.out.slice();
+}
+
+const CURSOR_PROBE = 256;
+
+/** Where an append-only text was consumed up to: its length and a short probe of the text before it. */
+export function cursorAt(raw, length) {
+  return { length, probe: raw.slice(Math.max(0, length - CURSOR_PROBE), length) };
+}
+
+/**
+ * The text appended since `cursor`, or null when the file was truncated, rotated or rewritten
+ * (shorter, or the probe no longer matches) and must be parsed from the start.
+ */
+export function appendedSince(cursor, raw) {
+  if (!cursor || typeof raw !== "string" || raw.length < cursor.length) return null;
+  if (raw.slice(cursor.length - cursor.probe.length, cursor.length) !== cursor.probe) return null;
+  return raw.slice(cursor.length);
+}
+
+/**
+ * Parse the complete lines of a JSONL chunk. A last line without its newline is taken only when it
+ * already parses (a file whose writer skipped the final newline); a torn line is left for the next
+ * read. `consumed` is how many characters were used.
+ */
+export function consumeJsonl(text) {
+  const nl = text.lastIndexOf("\n");
+  const entries = parseJsonLines(nl < 0 ? "" : text.slice(0, nl + 1));
+  const rest = text.slice(nl + 1);
+  if (!rest.trim()) return { entries, consumed: text.length };
+  try {
+    const obj = JSON.parse(rest.trim());
+    if (obj && typeof obj === "object") {
+      entries.push(obj);
+      return { entries, consumed: text.length };
+    }
+  } catch { /* torn line: read it again once it is complete */ }
+  return { entries, consumed: nl + 1 };
+}
+
+export const EMPTY_MESSAGES = Object.freeze([]);
+
+function emptyThreadEntry(remote, homeDir) {
+  return remote
+    ? { remote: true, entries: [], messages: EMPTY_MESSAGES }
+    : { remote: false, state: createThreadState(homeDir), messages: EMPTY_MESSAGES };
+}
+
+/** A new entry with `entries` appended. `base` is never mutated, so a cached entry stays valid. */
+function withEntries(base, entries) {
+  if (!entries.length) return base;
+  if (base.remote) {
+    const all = base.entries.concat(entries);
+    return { ...base, entries: all, messages: parseRemoteEntries(all) };
+  }
+  const state = { homeDir: base.state.homeDir, out: base.state.out.slice(), pendingPuts: base.state.pendingPuts.slice() };
+  feedThread(state, entries);
+  return { ...base, state, messages: threadMessages(state) };
+}
+
+/**
+ * The cached thread after reading its whole file again (`raw`). Only text appended since `prev` is
+ * parsed; a truncated or rewritten file, or a remote/local switch, starts over. Returns `prev` itself
+ * when nothing changed, so callers can skip a redraw by identity.
+ */
+export function nextThreadEntry(prev, raw, { remote = false, homeDir = "" } = {}) {
+  const text = typeof raw === "string" ? raw : "";
+  const usable = Boolean(prev && !prev.large && prev.remote === remote && prev.cursor);
+  const tail = usable ? appendedSince(prev.cursor, text) : null;
+  if (tail !== null) {
+    if (!tail) return prev;
+    const { entries, consumed } = consumeJsonl(tail);
+    const length = prev.cursor.length + consumed;
+    if (!entries.length && length === prev.cursor.length) return prev;
+    return { ...withEntries(prev, entries), cursor: cursorAt(text, length) };
+  }
+  const { entries, consumed } = consumeJsonl(text);
+  return { ...withEntries(emptyThreadEntry(remote, homeDir), entries), cursor: cursorAt(text, consumed) };
+}
+
+/**
+ * The cached thread of a file too big to read whole (over Herdr's 1 MiB `readTextFile` limit), from
+ * `chunk`: with `prev`, the bytes after `prev.byteOffset`; without, the newest lines of the first
+ * `size` bytes. `byteOffset` marks the end of what was parsed, so the next read asks for the rest.
+ */
+export function nextLargeThreadEntry(prev, chunk, size, { remote = false, homeDir = "" } = {}) {
+  const text = typeof chunk === "string" ? chunk : "";
+  const { entries, consumed } = consumeJsonl(text);
+  if (prev && prev.large && prev.remote === remote) {
+    const byteOffset = prev.byteOffset + utf8ByteLength(text.slice(0, consumed));
+    if (!entries.length && byteOffset === prev.byteOffset) return prev;
+    return { ...withEntries(prev, entries), byteOffset };
+  }
+  const byteOffset = Math.max(0, size - utf8ByteLength(text.slice(consumed)));
+  return { ...withEntries(emptyThreadEntry(remote, homeDir), entries), large: true, byteOffset };
+}
+
+/** UTF-8 byte length of a JS string (Herdr's JS has no TextEncoder). */
+export function utf8ByteLength(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const d = s.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d <= 0xdfff) { n += 4; i++; } else n += 3;
+    } else n += 3;
+  }
+  return n;
+}
+
 
 export function windowMessages(messages, limit = DEFAULT_MSG_WINDOW) {
   if (!Array.isArray(messages) || messages.length <= limit || limit <= 0) {
@@ -820,13 +952,14 @@ export function wakeLabel(wake) {
  */
 export function parseRemoteThread(raw) {
   if (!raw || typeof raw !== "string") return [];
+  return parseRemoteEntries(parseJsonLines(raw));
+}
+
+/** `parseRemoteThread` over lines already parsed, so an append re-projects without re-reading JSON. */
+export function parseRemoteEntries(entries) {
   const byKey = new Map();
   const receipts = [];
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    let obj;
-    try { obj = JSON.parse(trimmed); } catch { continue; }
+  for (const obj of entries) {
     if (!obj || typeof obj !== "object") continue;
     if (obj.kind === "wake" || obj.kind === "confirm") { receipts.push(obj); continue; }
     if (obj.kind !== "message") continue;
@@ -1134,6 +1267,74 @@ export function parseStructuredMessage(text) {
     cardId: null,
     body,
   };
+}
+
+/**
+ * A string that changes whenever anything peer resolution reads from the live terminal map changes,
+ * so derived lists can be reused while it stays the same.
+ */
+export function liveFingerprint(liveMap) {
+  const parts = [];
+  for (const [addr, l] of liveMap || []) {
+    const prog = l?.program;
+    parts.push([
+      addr, l?.name, l?.title, l?.projTitle, l?.isSubagent ? 1 : 0, l?.rawName, l?.status, l?.isShell ? 1 : 0,
+      l?.isAgent ? 1 : 0, l?.turn, l?.sessionId, l?.fgPid, l?.programKey,
+      prog ? `${prog.key ?? ""}:${prog.icon ?? ""}:${prog.tint ? 1 : 0}:${prog.agent ? 1 : 0}:${prog.shell ? 1 : 0}` : "",
+    ].join("\u0001"));
+  }
+  return parts.join("\u0002");
+}
+
+/** Exact fingerprint of the `chats.seen` map. `shared()` hands back a fresh copy on every call. */
+export function seenFingerprint(seen) {
+  if (!seen || typeof seen !== "object") return "";
+  let s = "";
+  for (const k in seen) s += `${k}=${seen[k]};`;
+  return s;
+}
+
+const messageViews = new WeakMap();
+
+/**
+ * What drawing a message needs from its text, worked out once per message object: the structured
+ * prefix, the body, its clip, and (lazily) the typography blocks of the clipped and full body.
+ * Messages are immutable once parsed, so the memo lives as long as the message does.
+ */
+export function messageView(m) {
+  if (!m || typeof m !== "object") return null;
+  let v = messageViews.get(m);
+  if (v) return v;
+  const text = typeof m.text === "string" ? m.text : "";
+  const parsed = parseStructuredMessage(text);
+  const bodyText = parsed.structured ? parsed.body : text;
+  const clip = clipLongMessage(bodyText);
+  let previewBlocks = null;
+  let fullBlocks = null;
+  v = {
+    parsed,
+    bodyText,
+    clip,
+    blocks(expanded) {
+      if (!clip.truncated || expanded) return fullBlocks ?? (fullBlocks = parseMessageBlocks(clip.full));
+      return previewBlocks ?? (previewBlocks = parseMessageBlocks(clip.preview));
+    },
+  };
+  messageViews.set(m, v);
+  return v;
+}
+
+const previewMemo = new Map();
+
+/** `cleanPreview` behind a small LRU: list rows redraw the same few hundred previews on every paint. */
+export function cleanPreviewMemo(text) {
+  const key = typeof text === "string" ? text : String(text ?? "");
+  const hit = previewMemo.get(key);
+  if (hit) return hit;
+  const v = cleanPreview(key);
+  previewMemo.set(key, v);
+  if (previewMemo.size > 1024) previewMemo.delete(previewMemo.keys().next().value);
+  return v;
 }
 
 /** Clean list-row preview from potentially structured agent text without mutating stored row fields. */

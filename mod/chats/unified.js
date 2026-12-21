@@ -11,14 +11,14 @@ import {
   SCOPE_COMPUTER,
   annotateMessageBursts,
   boundaryLabel,
-  cleanPreview,
+  cleanPreviewMemo,
   clipLongMessage,
   dayBounds,
   formatClock,
   formatRelativeTime,
   mentionBlocks,
+  messageView,
   parseMessageBlocks,
-  parseStructuredMessage,
   provenanceRows,
   rawEventFile,
   threadHeaderMeta,
@@ -78,11 +78,16 @@ export function dayDivider(t, K, day, topSpace = false) {
 }
 
 /** Multi-paragraph structured message body with headings, lists, @mention tinting, and Show full / Collapse. */
-export function messageParagraphs(view, t, font, K, text, { selfNames = [], mentionHighlight = false, expandKey = null } = {}) {
+function annotateWindowUncached(messages, limit) {
+  const { visible, hiddenCount } = windowMessages(messages, limit);
+  return { visible, hiddenCount, annotated: annotateMessageBursts(visible, dayBounds(Date.now())) };
+}
+
+export function messageParagraphs(view, t, font, K, text, { selfNames = [], mentionHighlight = false, expandKey = null, mv = null } = {}) {
   const expanded = Boolean(expandKey && view.expandedMsgs?.has(expandKey));
-  const clipped = clipLongMessage(text);
-  const shown = clipped.truncated && !expanded ? clipped.preview : clipped.full;
-  const blocks = parseMessageBlocks(shown);
+  // `mv` (messageView) carries the clip and blocks already worked out for this message.
+  const clipped = mv ? mv.clip : clipLongMessage(text);
+  const blocks = mv ? mv.blocks(expanded) : parseMessageBlocks(clipped.truncated && !expanded ? clipped.preview : clipped.full);
   const mine = t.accent;
   const other = t.ansi6 ?? t.accent;
 
@@ -522,7 +527,7 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
   const active = row.threadId === cursor;
   const chip = transportChipLabel(row);
   const relTime = formatRelativeTime(row.lastAt, now);
-  const prev = cleanPreview(row.preview);
+  const prev = cleanPreviewMemo(row.preview);
   const titleText = indent ? (row.serverName || row.me?.name || row.title) : row.title;
   const subFallback = [boundaryLabel(row.boundary), row.serverName, row.kind === "channel" && row.memberCount ? `${row.memberCount} seen` : null]
     .filter(Boolean)
@@ -883,9 +888,9 @@ export function threadHeader(view, t, font, K, {
  * expandable long bodies, and clickable wake receipt chips.
  */
 export function remoteStream(view, t, font, K, thread, messages, live) {
-  const { visible, hiddenCount } = windowMessages(messages, view.msgWindow);
-  const bounds = dayBounds(Date.now());
-  const annotated = annotateMessageBursts(visible, bounds);
+  const { visible, hiddenCount, annotated } = view.annotatedWindow
+    ? view.annotatedWindow(messages, view.msgWindow)
+    : annotateWindowUncached(messages, view.msgWindow);
   const selfNames = [thread?.selfName].filter(Boolean);
   const isChannel = thread?.type === "channel";
   const selectedId = view.selMsgId || visible[visible.length - 1]?.id || null;
@@ -931,11 +936,12 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     const outbound = Boolean(m.outbound);
     const rightSide = !isChannel && outbound;
     const name = m.fromName || (outbound ? thread?.selfName : null) || m.from || "unknown";
-    const parsed = parseStructuredMessage(m.text);
-    const bodyText = parsed.structured ? parsed.body : (m.text || "");
+    const mv = messageView(m);
+    const parsed = mv.parsed;
+    const bodyText = mv.bodyText;
     const headerStrip = structuredHeaderStrip(t, font, K, parsed, name);
     const expandKey = `${thread?.id || "remote"}:${m.id || i}:${i}`;
-    if (clipLongMessage(bodyText).truncated) expandKeys.set(m.id, expandKey);
+    if (mv.clip.truncated) expandKeys.set(m.id, expandKey);
     const via = m.via
       ? [`via ${m.via.address}`, m.via.name, m.sequence !== null && m.sequence !== undefined ? `seq ${m.sequence}` : null].filter(Boolean).join(" · ")
       : null;
@@ -993,6 +999,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
           selfNames,
           mentionHighlight: true,
           expandKey,
+          mv,
         }),
       )
       .when(Boolean(m.partial), (el) =>

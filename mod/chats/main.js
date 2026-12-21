@@ -37,8 +37,7 @@ import {
   annotateMessageBursts,
   botIconFor,
   chordHeld,
-  cleanPreview,
-  clipLongMessage,
+  cleanPreviewMemo,
   computerSections,
   dayBounds,
   defaultPeerLanding,
@@ -51,19 +50,22 @@ import {
   harnessGlyph,
   isRemoteThread,
   isRemoteThreadId,
+  liveFingerprint,
   localRows,
+  messageView,
   nextFilter,
+  nextLargeThreadEntry,
+  nextThreadEntry,
+  utf8ByteLength,
   normalizeProgram,
   otherScope,
   parseIndex,
-  parseRemoteThread,
-  parseStructuredMessage,
-  parseThread,
   partitionPeers,
   peersForAgent,
   probePidFromHcInfo,
   programDisplayLabel,
   remoteRow,
+  seenFingerprint,
   threadHeaderMeta,
   threadJumpAddress,
   windowMessages,
@@ -74,6 +76,7 @@ const STORE_REL = ".local/state/herdr-chats";
 const IMAGE_CACHE = "cache/chats";
 const MAX_CACHED_THREADS = 30;
 const MAX_CACHED_IMAGES = 64;
+const READ_LIMIT = 1024 * 1024; // readTextFile's cap
 const sh = (script, args = []) => exec("sh", ["-c", script, "sh", ...args]);
 
 function alpha(hex, a) {
@@ -252,12 +255,18 @@ export default class Chats extends View {
     this.fgPids = new Map(); // address -> live foreground agent pid (or null when shell)
     this.fgPidCheckedAt = new Map();
     this.probingPids = new Set();
-    this.threadCache = new Map(); // LRU: threadId -> { raw, messages }
+    this.threadCache = new Map(); // LRU: threadId -> parsed entry (see nextThreadEntry), appended to in place
+    this.staleThreads = new Set(); // cached threads whose file changed since they were read
+    this.refreshing = new Map(); // threadId -> rerun requested (singleflight)
     this.messages = [];
     this.loadedThreadId = null;
     this.loadingThreadId = null;
-    this.loadSeq = 0;
     this.reloadingIdx = false;
+    this.reloadAgain = null; // a reload asked for while one runs: null, or { force }
+    this.pending = null; // store changes seen while hidden: { index, threads: Set }
+    this.memo = new Map(); // derived view data, keyed by what it was computed from
+    this.indexGen = 0;
+    this.timers = [];
 
     this.folderWatch = null;
     this.cachedImages = new Map(); // Cross-thread LRU: absPath -> relPath
@@ -288,7 +297,7 @@ export default class Chats extends View {
     if (checking()) return;
     // Overlay: take the keyboard on mount. Panel: watch for ⌘2 / ⌃Tab requests from init, since a hidden copy isn't redrawn.
     if (p?.overlay) cx.timer.after(0, () => this.listFocus.focus());
-    else watchPanelFocus(this, "chats", cx, () => this.listFocus);
+    else this.timers.push(watchPanelFocus(this, "chats", cx, () => this.listFocus));
 
     cx.spawn(async (acx) => {
       this.asyncCx = acx;
@@ -296,8 +305,9 @@ export default class Chats extends View {
     });
     cx.spawn(async (acx) => {
       this.asyncCx = acx;
-      for (;;) {
+      while (!this.closed) {
         const c = await nextCommand();
+        if (this.closed) return;
         this.onCommand(c, acx);
       }
     });
@@ -314,37 +324,67 @@ export default class Chats extends View {
           if (this.closed) return;
           if (!Array.isArray(changed) || changed.length === 0) continue;
 
-          const activeRel = this.selectedThreadId ? `/threads/${this.selectedThreadId}.jsonl` : null;
           let needIndex = false;
-          let needActiveThread = false;
+          const threads = new Set();
           for (const p of changed) {
             if (p === this.storeDir || p.endsWith("/index.json")) {
               needIndex = true;
-            } else if (activeRel && p.endsWith(activeRel)) {
-              needActiveThread = true;
             } else if (p.includes("/threads/") && p.endsWith(".jsonl")) {
-              // Evict changed background thread from cache so next switch reads fresh data.
               const m = /\/threads\/([^/]+)\.jsonl$/.exec(p);
-              if (m && m[1] !== this.selectedThreadId) this.threadCache.delete(m[1]);
+              if (m) threads.add(m[1]);
             }
           }
-          if (needIndex) await this.reloadIndex(acx, needActiveThread);
-          else if (needActiveThread && this.selectedThreadId) await this.refreshThreadFromDisk(this.selectedThreadId, acx);
+          // Mark changed background threads stale rather than dropping them: the next read parses only the appended lines.
+          for (const id of threads) if (this.threadCache.has(id)) this.staleThreads.add(id);
+          if (!needIndex && !threads.size) continue;
+          if (!this.isShowing()) {
+            // Hidden: remember what changed and read it once, when the panel is shown again.
+            const pend = this.pending || (this.pending = { index: false, threads: new Set() });
+            pend.index = pend.index || needIndex;
+            for (const id of threads) pend.threads.add(id);
+            continue;
+          }
+          await this.applyChanges(acx, needIndex, threads);
         } catch {
           await acx.sleep(3000);
         }
       }
     });
 
+    // Catch up once the panel is shown again after changes arrived while it was hidden. Hidden copies
+    // aren't redrawn, so render alone can't be relied on. A no-op tick while nothing is pending.
+    this.timers.push(cx.timer.every(1000, (tcx) => {
+      if (this.pending && this.isShowing()) tcx.spawn((acx) => this.flushPending(acx));
+    }));
     // Slow visibility-gated safety fallback (30s) in case the folder was created after mount.
-    cx.timer.every(30_000, (tcx) => {
-      if (appWindow()?.visible === false || !this.isPanelVisible()) return;
+    this.timers.push(cx.timer.every(30_000, (tcx) => {
+      if (!this.isShowing()) return;
       tcx.spawn((acx) => this.reloadIndex(acx, false));
-    });
+    }));
+  }
+
+  /** Visible to the person: the window is up and this copy is the overlay or the panel page in front. */
+  isShowing() {
+    return appWindow()?.visible !== false && this.isPanelVisible();
+  }
+
+  async applyChanges(acx, needIndex, threads) {
+    const activeChanged = Boolean(this.selectedThreadId && threads.has(this.selectedThreadId));
+    if (needIndex) await this.reloadIndex(acx, activeChanged);
+    else if (activeChanged) await this.refreshThreadFromDisk(this.selectedThreadId, acx);
+  }
+
+  async flushPending(acx) {
+    const pend = this.pending;
+    if (!pend || this.closed) return;
+    this.pending = null;
+    await this.applyChanges(acx, pend.index, pend.threads);
   }
 
   async close() {
     this.closed = true;
+    for (const t of this.timers) { try { t?.cancel(); } catch { /* ignore */ } }
+    this.timers = [];
     try { this.folderWatch?.cancel(); } catch { /* ignore */ }
     try { this.listFocus?.release(); } catch { /* ignore */ }
     try { this.scroll?.release(); } catch { /* ignore */ }
@@ -387,6 +427,77 @@ export default class Chats extends View {
     try {
       this.asyncCx?.notify();
     } catch { /* ignore */ }
+  }
+
+  /** `compute()` once per distinct `key` (a string): render and key handlers ask for the same derived data many times. */
+  memoize(name, key, compute) {
+    const hit = this.memo.get(name);
+    if (hit && hit.key === key) return hit.value;
+    const value = compute();
+    this.memo.set(name, { key, value });
+    return value;
+  }
+
+  /** The live terminal map, kept as the same object while nothing in it changed, plus its fingerprint. */
+  liveSnapshot() {
+    const live = liveTerminalMap(this.fgPids);
+    const key = liveFingerprint(live);
+    return this.memoize("live", key, () => ({ live, key }));
+  }
+
+  seenSnapshot() {
+    const seen = shared(SEEN_KEY) ?? {};
+    const key = seenFingerprint(seen);
+    return this.memoize("seen", key, () => ({ seen, key }));
+  }
+
+  /** The focused agent's 1:1 peers, recomputed only when the index, live terminals or seen map change. */
+  currentPeers(snap = null) {
+    if (!this.lastAgent) return [];
+    const { live, key: liveKey } = snap?.live ?? this.liveSnapshot();
+    const { seen, key: seenKey } = snap?.seen ?? this.seenSnapshot();
+    return this.memoize("peers", `${this.indexGen}|${this.lastAgent}|${liveKey}|${seenKey}`, () =>
+      peersForAgent(this.index, this.lastAgent, live, seen));
+  }
+
+  /** All live local pairs (unfiltered), for the thread open from the My Computer list. */
+  currentLocalRows(snap = null) {
+    const { live, key: liveKey } = snap?.live ?? this.liveSnapshot();
+    const { seen, key: seenKey } = snap?.seen ?? this.seenSnapshot();
+    const minute = Math.floor(Date.now() / 60_000);
+    return this.memoize("localRows", `${this.indexGen}|${this.lastAgent}|${liveKey}|${seenKey}|${minute}`, () =>
+      localRows(this.index, live, seen, { focusAddress: this.lastAgent }));
+  }
+
+  /**
+   * The messages on screen (the newest `limit`) with their day and burst marks, cached per messages
+   * array, window and day so redraws that change neither (hover, selection, expand) skip the work.
+   */
+  annotatedWindow(messages, limit) {
+    const todayStart = dayBounds(Date.now()).todayStart;
+    const c = this.annotatedCache;
+    if (c && c.messages === messages && c.limit === limit && c.todayStart === todayStart) return c.value;
+    const { visible, hiddenCount } = windowMessages(messages, limit);
+    const value = { visible, hiddenCount, annotated: annotateMessageBursts(visible, dayBounds(Date.now())) };
+    this.annotatedCache = { messages, limit, todayStart, value };
+    return value;
+  }
+
+  /** True when any of `messages` (the drawn window) can be expanded. Cached per array. */
+  anyExpandable(messages) {
+    if (this.expandableFor?.messages === messages) return this.expandableFor.value;
+    const value = messages.some((m) => Boolean(m.text) && messageView(m).clip.truncated);
+    this.expandableFor = { messages, value };
+    return value;
+  }
+
+  /** The My Computer sections, recomputed only when their inputs change (and once a minute for bot recency). */
+  currentSections(snap = null) {
+    const { live, key: liveKey } = snap?.live ?? this.liveSnapshot();
+    const { seen, key: seenKey } = snap?.seen ?? this.seenSnapshot();
+    const minute = Math.floor(Date.now() / 60_000);
+    return this.memoize("sections", `${this.indexGen}|${this.filter}|${this.lastAgent}|${liveKey}|${seenKey}|${minute}`, () =>
+      computerSections(this.index, live, seen, { filter: this.filter, focusAddress: this.lastAgent }));
   }
 
   openInFiles(absPath) {
@@ -476,18 +587,50 @@ export default class Chats extends View {
     });
   }
 
-  /** Safe thread reader that gracefully falls back to tailing the last 200 lines if >1 MiB. */
-  async readThreadFile(threadId) {
+  /**
+   * The next cached entry for a thread file, parsing only what was appended since `prev`. Files over
+   * `readTextFile`'s 1 MiB limit keep the newest 200 lines, then follow appends by byte offset.
+   * Returns `prev` itself when nothing changed.
+   */
+  async readThreadEntry(threadId, prev, remote) {
     const file = `${this.storeDir}/threads/${threadId}.jsonl`;
-    try {
-      return await readTextFile(file);
-    } catch {
+    const opts = { remote, homeDir: home() };
+    if (!prev?.large) {
+      let raw;
       try {
-        const res = await exec("tail", ["-n", "200", file]);
-        return res.code === 0 ? res.stdout : null;
+        raw = await readTextFile(file);
       } catch {
-        return null;
+        raw = undefined; // over 1 MiB
       }
+      // A file at the 1 MiB read limit may come back cut short: follow it by byte offset instead.
+      if (raw !== undefined && !(typeof raw === "string" && raw.length >= READ_LIMIT / 4 && utf8ByteLength(raw) >= READ_LIMIT)) {
+        return nextThreadEntry(prev, raw, opts);
+      }
+      prev = null;
+    }
+    try {
+      if (prev?.large) {
+        // One snapshot: the size, then the bytes from just before the offset (a line end) up to it.
+        const off = prev.byteOffset;
+        const res = await sh(
+          's=$(wc -c < "$1") || exit 1; echo $s; if [ "$s" -gt "$2" ]; then tail -c +"$2" "$1" | head -c $((s - $2 + 1)); fi',
+          [file, String(off)],
+        );
+        if (res.code === 0) {
+          const nl = res.stdout.indexOf("\n");
+          const size = Number(res.stdout.slice(0, nl));
+          const body = res.stdout.slice(nl + 1);
+          if (size === off) return prev;
+          // Still the same file when the byte before the offset ends a line; else it was rotated.
+          if (size > off && (body[0] === "\n" || body[0] === "}")) return nextLargeThreadEntry(prev, body.slice(1), size, opts);
+        }
+      }
+      const res = await sh('s=$(wc -c < "$1") || exit 1; echo $s; head -c "$s" "$1" | tail -n 200', [file]);
+      if (res.code !== 0) return prev;
+      const nl = res.stdout.indexOf("\n");
+      return nextLargeThreadEntry(null, res.stdout.slice(nl + 1), Number(res.stdout.slice(0, nl)) || 0, opts);
+    } catch {
+      return prev;
     }
   }
 
@@ -569,73 +712,90 @@ export default class Chats extends View {
     setShared(SEEN_KEY, map);
   }
 
+  /**
+   * Singleflight: a reload asked for while one runs is not dropped (that lost index writes landing
+   * mid-read); it runs once more after, with any thread refresh it asked for.
+   */
   async reloadIndex(cx, forceThreadRefresh = false) {
-    if (this.reloadingIdx || this.closed) return;
+    if (this.closed) return;
+    if (this.reloadingIdx) {
+      this.reloadAgain = { force: Boolean(this.reloadAgain?.force || forceThreadRefresh) };
+      return;
+    }
     this.reloadingIdx = true;
     try {
-      this.applyFocusAndJump();
-      let rawIdx = null;
-      try {
-        rawIdx = await readTextFile(`${this.storeDir}/index.json`);
-      } catch {
-        rawIdx = null;
-      }
-      if (this.closed) return;
-
-      const idxChanged = rawIdx !== this.lastRawIdx;
-      if (idxChanged) {
-        this.lastRawIdx = rawIdx;
-        this.index = parseIndex(rawIdx);
-      }
-
-      const live = liveTerminalMap(this.fgPids);
-      const seen = shared(SEEN_KEY) ?? {};
-      const peers = this.lastAgent ? peersForAgent(this.index, this.lastAgent, live, seen) : [];
-
-      if (this.scopeFor(peers.length) === SCOPE_COMPUTER) {
-        if (this.openId) {
-          const switched = this.openId !== this.loadedThreadId;
-          this.selectedThreadId = this.openId;
-          if (idxChanged || switched || forceThreadRefresh) await this.refreshThreadFromDisk(this.openId, cx);
-        }
-        if (idxChanged) cx.notify();
-        return;
-      }
-
-      if (peers.length === 0) {
-        if (this.selectedThreadId !== null || this.messages.length > 0) {
-          this.selectedThreadId = null;
-          this.messages = [];
-          this.loadedThreadId = null;
-          cx.notify();
-        }
-        return;
-      }
-
-      const landing = defaultPeerLanding(peers);
-      const showList = this.showAll !== null ? this.showAll : landing.showList;
-      if (showList && !this.jumpPeerAddress) {
-        if (idxChanged) cx.notify();
-        return;
-      }
-
-      const hit =
-        peers.find((p) => p.threadId === this.selectedThreadId) ||
-        (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
-        (landing.threadId ? peers.find((p) => p.threadId === landing.threadId) : null);
-      if (!hit) {
-        if (idxChanged) cx.notify();
-        return;
-      }
-      const switched = hit.threadId !== this.loadedThreadId;
-      this.selectedThreadId = hit.threadId;
-      this.jumpPeerAddress = null;
-
-      if (idxChanged || switched || forceThreadRefresh) {
-        await this.refreshThreadFromDisk(hit.threadId, cx);
+      let force = forceThreadRefresh;
+      for (;;) {
+        await this.reloadIndexOnce(cx, force);
+        if (!this.reloadAgain || this.closed) break;
+        force = this.reloadAgain.force;
+        this.reloadAgain = null;
       }
     } finally {
       this.reloadingIdx = false;
+    }
+  }
+
+  async reloadIndexOnce(cx, forceThreadRefresh) {
+    this.applyFocusAndJump();
+    let rawIdx = null;
+    try {
+      rawIdx = await readTextFile(`${this.storeDir}/index.json`);
+    } catch {
+      rawIdx = null;
+    }
+    if (this.closed) return;
+
+    const idxChanged = rawIdx !== this.lastRawIdx;
+    if (idxChanged) {
+      this.lastRawIdx = rawIdx;
+      this.index = parseIndex(rawIdx);
+      this.indexGen++;
+    }
+
+    const peers = this.currentPeers();
+
+    if (this.scopeFor(peers.length) === SCOPE_COMPUTER) {
+      if (this.openId) {
+        const switched = this.openId !== this.loadedThreadId;
+        this.selectedThreadId = this.openId;
+        if (idxChanged || switched || forceThreadRefresh) await this.refreshThreadFromDisk(this.openId, cx);
+      }
+      if (idxChanged) cx.notify();
+      return;
+    }
+
+    if (peers.length === 0) {
+      if (this.selectedThreadId !== null || this.messages.length > 0) {
+        this.selectedThreadId = null;
+        this.messages = [];
+        this.loadedThreadId = null;
+        cx.notify();
+      }
+      return;
+    }
+
+    const landing = defaultPeerLanding(peers);
+    const showList = this.showAll !== null ? this.showAll : landing.showList;
+    if (showList && !this.jumpPeerAddress) {
+      if (idxChanged) cx.notify();
+      return;
+    }
+
+    const hit =
+      peers.find((p) => p.threadId === this.selectedThreadId) ||
+      (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
+      (landing.threadId ? peers.find((p) => p.threadId === landing.threadId) : null);
+    if (!hit) {
+      if (idxChanged) cx.notify();
+      return;
+    }
+    const switched = hit.threadId !== this.loadedThreadId;
+    this.selectedThreadId = hit.threadId;
+    this.jumpPeerAddress = null;
+
+    if (idxChanged || switched || forceThreadRefresh) {
+      await this.refreshThreadFromDisk(hit.threadId, cx);
     }
   }
 
@@ -669,34 +829,41 @@ export default class Chats extends View {
     this.runAsync(cx, (acx) => this.refreshThreadFromDisk(threadId, acx));
   }
 
+  /**
+   * Bring a thread's cache up to date and show it if it is still the selected one. Singleflight per
+   * thread: a call while a read of the same thread is running asks that read to go once more instead
+   * of starting a second one, so a burst of appends costs at most two reads.
+   */
   async refreshThreadFromDisk(threadId, cx) {
     if (!threadId || this.closed) return;
-    const seq = ++this.loadSeq;
+    if (this.refreshing.has(threadId)) {
+      this.refreshing.set(threadId, true);
+      return;
+    }
     this.loadingThreadId = threadId;
     try {
-      const rawThread = await this.readThreadFile(threadId);
-      if (this.closed || seq !== this.loadSeq || this.selectedThreadId !== threadId) return;
-
-      const cached = this.threadCache.get(threadId);
-      if (cached && cached.raw === rawThread && this.loadedThreadId === threadId && this.messages === cached.messages) {
+      do {
+        this.refreshing.set(threadId, false);
+        this.staleThreads.delete(threadId);
+        const remote = isRemoteThread(this.index?.threads?.[threadId]) || isRemoteThreadId(threadId);
+        const prev = this.threadCache.get(threadId) || null;
+        const next = await this.readThreadEntry(threadId, prev, remote);
+        if (this.closed) return;
+        if (next && next !== prev) this.putThreadCache(threadId, next);
+        // Dropped on a thread switch: the read still warmed the cache, but it paints nothing.
+        if (this.selectedThreadId !== threadId || !next) continue;
         const tInfo = this.index?.threads?.[threadId];
         if (tInfo?.lastAt) this.markSeen(threadId, tInfo.lastAt);
-        return;
-      }
-
-      const remote = isRemoteThread(this.index?.threads?.[threadId]) || isRemoteThreadId(threadId);
-      const parsed = remote ? parseRemoteThread(rawThread) : parseThread(rawThread, home());
-      this.putThreadCache(threadId, { raw: rawThread, messages: parsed });
-      this.messages = parsed;
-      this.loadedThreadId = threadId;
-      const tInfo = this.index?.threads?.[threadId];
-      if (tInfo?.lastAt) this.markSeen(threadId, tInfo.lastAt);
-
-      // Paint text immediately, then cache any uncached images asynchronously.
-      this.notifyAsync(cx);
-      this.queueImageCache(parsed, cx);
+        if (this.loadedThreadId === threadId && this.messages === next.messages) continue;
+        this.messages = next.messages;
+        this.loadedThreadId = threadId;
+        // Paint text immediately, then cache any uncached images asynchronously.
+        this.notifyAsync(cx);
+        this.queueImageCache(next.messages, cx);
+      } while (this.refreshing.get(threadId) && !this.closed);
     } finally {
-      if (this.loadSeq === seq) this.loadingThreadId = null;
+      this.refreshing.delete(threadId);
+      if (this.loadingThreadId === threadId) this.loadingThreadId = null;
     }
   }
 
@@ -706,8 +873,7 @@ export default class Chats extends View {
   }
 
   currentScope() {
-    const live = liveTerminalMap(this.fgPids);
-    const peers = this.lastAgent ? peersForAgent(this.index, this.lastAgent, live, shared(SEEN_KEY) ?? {}) : [];
+    const peers = this.currentPeers();
     return this.scopeFor(peers.length);
   }
 
@@ -748,8 +914,7 @@ export default class Chats extends View {
   }
 
   movePeerCursor(delta, cx) {
-    const live = liveTerminalMap(this.fgPids);
-    const peers = this.lastAgent ? peersForAgent(this.index, this.lastAgent, live, shared(SEEN_KEY) ?? {}) : [];
+    const peers = this.currentPeers();
     const flat = this.visiblePeers(peers);
     if (!flat.length) return;
     const at = flat.findIndex((p) => p.threadId === this.peerCursorId);
@@ -770,8 +935,7 @@ export default class Chats extends View {
 
   /** The My Computer list as drawn now: sections, and the rows the cursor can reach. */
   computerRows() {
-    const live = liveTerminalMap(this.fgPids);
-    const sections = computerSections(this.index, live, shared(SEEN_KEY) ?? {}, { filter: this.filter, focusAddress: this.lastAgent });
+    const sections = this.currentSections();
     return { sections, flat: flattenSections(sections, this.localOpen) };
   }
 
@@ -858,8 +1022,9 @@ export default class Chats extends View {
       this.messages = cached.messages;
       this.loadedThreadId = threadId;
       this.queueImageCache(cached.messages, cx);
-    } else {
-      this.loadingThreadId = threadId;
+    }
+    if (!cached || this.staleThreads.has(threadId)) {
+      if (!cached) this.loadingThreadId = threadId;
       cx.spawn((acx) => this.refreshThreadFromDisk(threadId, acx));
     }
   }
@@ -870,8 +1035,7 @@ export default class Chats extends View {
       if (this.openId && this.cursorId !== this.openId) this.openThread(this.cursorId, cx);
       return;
     }
-    const live = liveTerminalMap(this.fgPids);
-    const peers = this.lastAgent ? peersForAgent(this.index, this.lastAgent, live, shared(SEEN_KEY) ?? {}) : [];
+    const peers = this.currentPeers();
     if (peers.length <= 1) return;
     const idx = Math.max(0, peers.findIndex((p) => p.threadId === this.selectedThreadId));
     const next = peers[(idx + delta + peers.length) % peers.length];
@@ -900,8 +1064,7 @@ export default class Chats extends View {
       this.stepPeer(-1, cx);
     } else if (c === "all") {
       if (this.currentScope() === SCOPE_COMPUTER) return;
-      const live = liveTerminalMap(this.fgPids);
-      const peers = this.lastAgent ? peersForAgent(this.index, this.lastAgent, live, shared(SEEN_KEY) ?? {}) : [];
+      const peers = this.currentPeers();
       const showList = this.showAll !== null ? this.showAll : defaultPeerLanding(peers).showList;
       if (showList) {
         const pick = peers.find((p) => p.threadId === this.peerCursorId) || partitionPeers(peers).active[0] || peers[0];
@@ -1015,7 +1178,7 @@ export default class Chats extends View {
         ? (inClosed ? null : "Closed")
         : (programDisplayLabel(p.peerProgram) || null);
     const showAddr = !p.external && Boolean(p.peerAddress) && p.peerAddress !== "human" && p.peerAddress !== p.peerName;
-    const prev = cleanPreview(p.lastPreview);
+    const prev = cleanPreviewMemo(p.lastPreview);
     const relTime = formatRelativeTime(p.lastAt, now);
     return h_flex()
       .id(`chats-row-${p.threadId}`)
@@ -1284,9 +1447,7 @@ export default class Chats extends View {
   }
 
   renderMessages(t, font, me, peer, live) {
-    const { visible, hiddenCount } = windowMessages(this.messages, this.msgWindow);
-    const bounds = dayBounds(Date.now());
-    const annotated = annotateMessageBursts(visible, bounds);
+    const { visible, hiddenCount, annotated } = this.annotatedWindow(this.messages, this.msgWindow);
     const items = [];
     const msgIndex = new Map();
     const expandKeys = new Map();
@@ -1360,11 +1521,12 @@ export default class Chats extends View {
       const showText = Boolean(m.text) && !isSyntheticPutMessage(m, atts);
       const isMediaOnly = !showText && atts.length > 0 && atts.every((a) => a?.isImage);
       const isFilesOnly = !showText && atts.length > 0 && !isMediaOnly;
-      const parsed = showText ? parseStructuredMessage(m.text) : null;
-      const bodyText = parsed?.structured ? parsed.body : (m.text || "");
+      const mv = showText ? messageView(m) : null;
+      const parsed = mv ? mv.parsed : null;
+      const bodyText = mv ? mv.bodyText : (m.text || "");
       const headerStrip = parsed ? U.structuredHeaderStrip(t, font, KIT, parsed, senderName) : null;
       const expandKey = `${peer.threadId || "local"}:${m.id || i}:${i}`;
-      if (showText && clipLongMessage(bodyText).truncated) expandKeys.set(m.id, expandKey);
+      if (mv && mv.clip.truncated) expandKeys.set(m.id, expandKey);
 
       // Top-aligned 24px avatar on the first message of each sender burst; clean blank gutter on continuations.
       const avatarId = `chat-avatar-${i}`;
@@ -1444,6 +1606,7 @@ export default class Chats extends View {
             U.messageParagraphs(this, t, font, KIT, bodyText, {
               mentionHighlight: false,
               expandKey,
+              mv,
             }),
           ),
         )
@@ -1560,8 +1723,11 @@ export default class Chats extends View {
       }
     }
 
-    const live = checking() ? new Map() : liveTerminalMap(this.fgPids);
-    const seen = checking() ? {} : (shared(SEEN_KEY) ?? {});
+    const snap = checking()
+      ? { live: { live: new Map(), key: "" }, seen: { seen: {}, key: "" } }
+      : { live: this.liveSnapshot(), seen: this.seenSnapshot() };
+    const live = snap.live.live;
+    const seen = snap.seen.seen;
     const myLive = this.lastAgent ? live.get(this.lastAgent) : null;
     if (!checking() && this.lastAgent && myLive?.isAgent) {
       this.probeFgPid(this.lastAgent, cx, false);
@@ -1578,7 +1744,7 @@ export default class Chats extends View {
         }
       : null;
 
-    const peers = me ? peersForAgent(this.index, me.address, live, seen) : [];
+    const peers = me ? this.currentPeers(snap) : [];
     const scope = this.scopeFor(peers.length);
     const computer = scope === SCOPE_COMPUTER;
 
@@ -1588,7 +1754,7 @@ export default class Chats extends View {
     let openThread = null;
     let cursorJump = null;
     if (computer) {
-      sections = computerSections(this.index, live, seen, { filter: this.filter, focusAddress: this.lastAgent });
+      sections = this.currentSections(snap);
       const flat = flattenSections(sections, this.localOpen);
       if (!flat.some((r) => r.threadId === this.cursorId)) this.cursorId = flat[0]?.threadId ?? null;
       const cursorRow = flat.find((r) => r.threadId === this.cursorId) || null;
@@ -1602,7 +1768,7 @@ export default class Chats extends View {
         openThread = this.index?.threads?.[this.openId] || null;
         openRow = isRemoteThread(openThread)
           ? remoteRow(openThread, seen)
-          : (localRows(this.index, live, seen, { focusAddress: this.lastAgent }).find((r) => r.threadId === this.openId) || null);
+          : (this.currentLocalRows(snap).find((r) => r.threadId === this.openId) || null);
         // The thread is gone (index rewritten, or its last live side exited): fall back to the list.
         if (!openRow && this.lastRawIdx) this.openId = null;
       }
@@ -1686,10 +1852,8 @@ export default class Chats extends View {
       hints = [["↑↓", "move"], ["↵", "open"], ["f", "filter"], ["s", "scope"]];
     } else if (inThread) {
       note = headerMeta?.readOnlyNote || null;
-      const anyExpandable = messages.some((m) => {
-        const parsed = m.text ? parseStructuredMessage(m.text) : null;
-        return clipLongMessage(parsed?.structured ? parsed.body : (m.text || "")).truncated;
-      });
+      // Enter expands a message on screen, so only the drawn window matters for the hint.
+      const anyExpandable = this.anyExpandable(this.annotatedWindow(messages, this.msgWindow).visible);
       hints = [
         ...(anyExpandable ? [["↵", "expand"]] : []),
         ...(messages.length > 0 ? [["i", "inspect"]] : []),

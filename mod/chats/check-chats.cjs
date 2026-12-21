@@ -255,7 +255,8 @@ assert.equal(chordHeld({ control: true, alt: true }), true);
 const mainSrc = fs.readFileSync(path.join(__dirname, "main.js"), "utf8");
 assert.doesNotMatch(mainSrc, /claimPanelFocus/);
 const ctor = mainSrc.slice(mainSrc.indexOf("  init(p, cx) {"), mainSrc.indexOf("async close()"));
-assert.match(ctor, /if \(p\?\.overlay\) cx\.timer\.after\(0, \(\) => this\.listFocus\.focus\(\)\);\n\s*else watchPanelFocus\(this, "chats", cx, \(\) => this\.listFocus\);/);
+// The watcher's timer is kept in `this.timers` so close() can cancel it.
+assert.match(ctor, /if \(p\?\.overlay\) cx\.timer\.after\(0, \(\) => this\.listFocus\.focus\(\)\);\n\s*else this\.timers\.push\(watchPanelFocus\(this, "chats", cx, \(\) => this\.listFocus\)\);/);
 const renderSrc = mainSrc.slice(mainSrc.indexOf("  render(cx) {"));
 assert.doesNotMatch(renderSrc, /PanelFocus\(/);
 const onKeySrc = mainSrc.slice(mainSrc.indexOf("  onKey(e, cx, activePeer, ui) {"), mainSrc.indexOf("  setHot("));
