@@ -68,7 +68,25 @@ echo '{"event":"tool_result","toolName":"talkto_send_message","input":{…},"out
 - Servers, participants and conversations are learned from the payloads and cached in `talkto/<serverId>/directory.json`. No name or ID is built in.
 - Every event has a stable ID (`tt:<server8>:<messageId>`), so a payload delivered twice is logged once. The logger never throws, prints nothing and always exits `0`.
 
-All three writers (`hc` shim, bot bridge, TalkTo logger) also append to one canonical log, `events/YYYY-MM-DD.jsonl`, one file per UTC day. `index.json` and `threads/*.jsonl` are projections of it. Local 1:1 threads keep their existing IDs and shape; remote threads are added as `tt-<server8>-dm-<conversationId>` and `tt-<server8>-ch-<conversationId>`.
+All four writers (`hc` shim, structured logger, bot bridge, TalkTo logger) also append to one canonical log, `events/YYYY-MM-DD.jsonl`, one file per UTC day. `index.json` and `threads/*.jsonl` are projections of it. Local 1:1 threads keep their existing IDs and shape; remote threads are added as `tt-<server8>-dm-<conversationId>` and `tt-<server8>-ch-<conversationId>`.
+
+## Structured messages
+
+A tool that delivers messages itself, such as `proj`, pipes one JSON object to `bin/log-chat.mjs`:
+
+```sh
+echo '{"id":"tsk_1-reply","transport":"proj-reply","from":{"terminal":"t12"},"to":{"bot":"grokbot"},"text":"All green","meta":{"project":"demo","taskId":"tsk_1"}}' \
+  | ~/.local/share/herdr-chats/bin/log-chat.mjs
+```
+
+- Each of `from` and `to` names one of `terminal` (looked up with `hc get --json`), `bot` (an external bot such as `hal` or `grokbot/hal`) or `actor` (a local tool such as `proj` or `clockwork`). `name` and `program` are optional; for a terminal they are used only when the lookup fails.
+- `transport` is one of `proj-tell`, `proj-reply`, `proj-report`, `proj-spawn`, `proj-crew`, `proj-watch`, `hc` or `grokbot-webhook`.
+- `meta` keeps only `project`, `taskId`, `cardId`, `channel`, `role` and `trigger`, up to 120 characters each. Other keys are dropped.
+- A message to the generic `grokbot` with a `taskId` goes to the thread of the named bot that sent that task.
+- A message with an `id` is logged once, however often it is replayed. Without an `id`, every call is logged.
+- Messages to or from a human, a plain shell or the sender itself are dropped. The logger never throws, prints nothing and always exits `0`.
+
+If your tool sends through `hc send` or `grokbot-send`, set `HERDR_CHATS_DISABLE=1` on that call so the message is not logged twice.
 
 ## Install
 
@@ -117,8 +135,8 @@ When docked, Inbox cards show a peer-chat badge (highlighted on unread messages)
 
 Herdr Chats records both sides of external bot conversations (Grok Bot, HAL, Seek Deep, etc.) against the live `grokbot-bridge` session (`<bot>--<bridgeAddr>`, e.g. `grokbot--t1tr` or `hal--t1tr`) in the normal JSONL store so they appear in the Chats panel, count in Herdr Inbox badges, and stay queryable with `jq`.
 
-- **Inbound (bot -> bridge):** `hc send` calls from outside Herdr whose text starts with `[<bot> task <id>]`, `[<bot> note <id>]`, or `[grokbot/<bot> task <id>]` are logged automatically by the `hc` shim. For non-`hc` inbound paths, call `bin/log-grokbot.mjs in`.
-- **Outbound (bridge -> bot):** call `bin/log-grokbot.mjs out '<json>'` from `grokbot-send`. If `payload.bot` / `payload.to` or `--bot` is omitted, it automatically routes replies back to whichever named bot sent `[<task_id>]` in the current bridge session (defaulting to `Grok Bot`).
+- **Inbound (bot -> bridge):** `hc send` calls from outside Herdr whose text starts with `[<bot> task <id>]`, `[<bot> note <id>]`, `[grokbot/<bot> task <id>]`, `[from <bot> task:<id>]` or `[fyi from <bot>]` are logged automatically by the `hc` shim. For non-`hc` inbound paths, call `bin/log-grokbot.mjs in`.
+- **Outbound (bridge -> bot):** call `bin/log-grokbot.mjs out '<json>'` from `grokbot-send`. If `payload.bot` / `payload.to` or `--bot` is omitted, it automatically routes replies back to whichever named bot sent that task ID in the current bridge session (defaulting to `Grok Bot`).
 - Only message bodies are stored (never webhook URLs, keys or headers). Text is truncated to 4000 characters and the logger always exits `0`.
 
 ```sh

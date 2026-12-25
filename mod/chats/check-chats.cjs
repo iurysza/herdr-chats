@@ -157,6 +157,8 @@ assert.equal(harnessGlyph("pi").text, "π");
 assert.deepEqual(harnessGlyph("grokbot"), { text: "G", tone: "ansi6" });
 assert.deepEqual(harnessGlyph("grokbot:hal"), { text: "HA", tone: "ansi6" });
 assert.deepEqual(harnessGlyph("grokbot:seek-deep"), { text: "SD", tone: "ansi6" });
+assert.deepEqual(harnessGlyph("proj"), { text: "P", tone: "accent" });
+assert.deepEqual(harnessGlyph("clockwork"), { text: "Cw", tone: "ansi3" });
 assert.equal(botIconFor("grokbot"), "mods/chats/icons/grokbot.png");
 assert.equal(botIconFor("grokbot:hal"), null);
 assert.equal(botIconFor("pi"), null);
@@ -440,6 +442,14 @@ assert.equal(focusCalls, 1);
   assert.equal(get(localProv, "event").value, "hc:abc");
   const botProv = U.provenanceRows({ id: "x", from: "relaybot", to: "t10@100", kind: "message" }, idx.threads["relaybot--t10@100"], idx);
   assert.equal(get(botProv, "boundary").value, "ext→local");
+  assert.equal(get(botProv, "transport").value, "hc");
+  assert.equal(get(botProv, "project"), undefined);
+  const projProv = U.provenanceRows(
+    { id: "m9", from: "t10@100", to: "relaybot", transport: "proj-reply", meta: { project: "demo", taskId: "tsk_1", cardId: "crd_1", channel: "grokbot" } },
+    idx.threads["relaybot--t10@100"], idx);
+  assert.deepEqual(["transport", "project", "task", "card", "channel", "event"].map((l) => get(projProv, l).value),
+    ["proj-reply", "demo", "tsk_1", "crd_1", "grokbot", "proj:m9"]);
+  assert.equal(get(U.provenanceRows({ id: "proj:m9", transport: "proj-tell" }, null, idx), "event").value, "proj:m9");
   assert.equal(U.rawEventFile("/s", { observedAt: Date.UTC(2026, 0, 2, 23, 59) }), "/s/events/2026-01-02.jsonl");
   assert.equal(U.rawEventFile("/s", {}), null);
 
@@ -510,6 +520,13 @@ assert.equal(focusCalls, 1);
   assert.equal(p7.tag, "pi-voice");
   assert.equal(p7.cardId, "crd_01M9ZV");
   assert.equal(p7.body, "Iury asked for an update");
+
+  const fyi = U.parseStructuredMessage("[fyi from chief card:crd_x] heads up");
+  assert.deepEqual([fyi.structured, fyi.tag, fyi.cardId, fyi.body], [true, "chief", "crd_x", "heads up"]);
+  const crew = U.parseStructuredMessage("[crew reviewer run:crun_1 trigger:schedule project:demo] Read the brief");
+  assert.deepEqual([crew.structured, crew.tag, crew.body], [true, "crew reviewer", "Read the brief"]);
+  const followUp = U.parseStructuredMessage("[crew follow-up crun_1] Read ctx first");
+  assert.deepEqual([followUp.structured, followUp.tag, followUp.body], [true, "crew follow-up", "Read ctx first"]);
 
   const p8 = U.parseStructuredMessage("[bot task 12] Check logs");
   assert.equal(p8.structured, true);

@@ -14,6 +14,8 @@ flowchart TB
     HcShim["bin/hc<br/>POSIX shell wrapper"]
     Logger["bin/log-hc.mjs<br/>foreground Bun/Node script"]
     StoreLib["lib/store.mjs<br/>arg parser, lockfile, JSONL + index.json"]
+    Chat["bin/log-chat.mjs<br/>stdin payload from proj and other tools"]
+    HcInfo["lib/hc-info.mjs<br/>hc get --json -> endpoint fields"]
     TalkTo["bin/log-talkto.mjs + lib/talkto.mjs<br/>stdin payload from a harness hook"]
     Events["lib/events.mjs<br/>canonical event shape, stable IDs"]
   end
@@ -29,7 +31,10 @@ flowchart TB
   end
 
   HcShim -->|"on exit 0"| Logger
+  Logger --> HcInfo
+  Chat --> HcInfo
   Logger --> StoreLib
+  Chat --> StoreLib
   TalkTo --> StoreLib
   StoreLib --> Events
   StoreLib --> Disk
@@ -57,7 +62,7 @@ flowchart TB
 
 `lib/store.mjs` writes two structures inside `~/.local/state/herdr-chats/`:
 
-- `threads/<pairId>.jsonl`: append-only JSONL of message and `put` events. Appends happen without holding the index lock.
+- `threads/<pairId>.jsonl`: append-only JSONL of message and `put` events. Appends happen under the index lock, together with the canonical event, so an ID can be checked and written in one step.
 - `index.json`: summary of known participants (`agents`) and thread metadata (`threads` with `count`, `lastAt`, `lastFrom`, `lastPreview`).
 
 Concurrent writers serialize `index.json` updates using an atomic `O_CREAT | O_EXCL` lockfile (`.index.lock`) with 8 ms `Atomics.wait` backoff, an 800 ms wait cap and stale-lock eviction after 5 seconds.
@@ -81,7 +86,7 @@ Terminal addresses (`t12`, `t14`) survive after an agent exits to `zsh` or a new
 
 The store also holds two things added for the unified view:
 
-- `events/YYYY-MM-DD.jsonl`: the canonical append-only log, one file per UTC day (`lib/events.mjs`). Every writer appends here: the `hc` shim (`hc:` IDs), the bot bridge (`gb:`) and the TalkTo logger (`tt:`, `tt-held:`, `tt-wake:`, `tt-confirm:`, `tt-rename:`). Each event carries `transport` (`hc`, `grokbot-webhook`, `talkto`) and `boundary` (`ext->local`, `local->ext`, `local<->local`). `events/.ids` lists the stable IDs already written, so a TalkTo payload delivered twice is logged once. Text is clipped to 4000 characters.
+- `events/YYYY-MM-DD.jsonl`: the canonical append-only log, one file per UTC day (`lib/events.mjs`). Every writer appends here: the `hc` shim (`hc:` IDs), the structured logger (`proj:`), the bot bridge (`gb:`) and the TalkTo logger (`tt:`, `tt-held:`, `tt-wake:`, `tt-confirm:`, `tt-rename:`). Each event carries `transport` (`hc`, `grokbot-webhook`, `talkto`, `proj-*`) and `boundary` (`ext->local`, `local->ext`, `local<->local`). `events/.ids` lists the stable IDs already written, so a TalkTo payload delivered twice is logged once. Text is clipped to 4000 characters.
 - `talkto/<serverId>/directory.json`: what has been learned about one TalkTo server (its name, participants, conversations, and which participant IDs are this Mac's own).
 
 `index.json` and `threads/*.jsonl` are projections of the log. A local 1:1 thread keeps its pair ID and its `a` / `b` fields. A remote thread has `type: "dm" | "channel"`, no `a` / `b`, and the ID `tt-<server8>-dm-<conversationId>` or `tt-<server8>-ch-<conversationId>`; its thread file holds `message` lines plus the `wake` and `confirm` receipts that name them. Readers that only know 1:1 threads (Herdr Inbox's `t3-inbox/chats.js`) skip entries without `a` / `b`.

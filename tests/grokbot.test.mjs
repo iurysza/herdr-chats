@@ -4,8 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { readIndex } from "../lib/store.mjs";
-import { buildEvent, parseInboundBotMessage, resolveBot } from "../bin/log-grokbot.mjs";
+import { appendEvent, readIndex } from "../lib/store.mjs";
+import { buildEvent, findBotForTask, parseInboundBotMessage, resolveBot } from "../bin/log-grokbot.mjs";
 
 const script = path.resolve(import.meta.dirname, "../bin/log-grokbot.mjs");
 const shim = path.resolve(import.meta.dirname, "../bin/hc");
@@ -70,6 +70,40 @@ test("resolveBot and parseInboundBotMessage identify distinct bots safely", () =
   });
   assert.equal(parseInboundBotMessage("[morning] fresh session; read ledger.md"), null);
   assert.equal(parseInboundBotMessage("plain human message"), null);
+});
+
+test("resolveBot accepts a grokbot/ or grokbot: scope", () => {
+  const hal = { address: "hal", name: "HAL", program: "grokbot:hal" };
+  assert.deepEqual(resolveBot("grokbot/hal"), hal);
+  assert.deepEqual(resolveBot("Grokbot:HAL"), hal);
+  assert.equal(resolveBot("grokbot/https://x/SECRET").address, "grokbot");
+  assert.equal(resolveBot("grokbot/").address, "grokbot");
+});
+
+test("parseInboundBotMessage reads proj tell tags from bots and skips local senders", () => {
+  const hal = { address: "hal", name: "HAL", program: "grokbot:hal" };
+  assert.deepEqual(parseInboundBotMessage("[from grokbot/hal task:tsk_1 card:crd_2] scan"), { bot: hal, kind: "task", taskId: "tsk_1", body: "scan" });
+  assert.deepEqual(parseInboundBotMessage("[fyi from hal card:crd_2] heads up"), { bot: hal, kind: "note", taskId: null, body: "heads up" });
+  assert.equal(parseInboundBotMessage("[from Seek Deep task:tsk_3] notes").bot.address, "seek-deep");
+  assert.equal(parseInboundBotMessage("[from grokbot task:tsk_c] hi").bot.address, "grokbot");
+  for (const sender of ["lead:beta", "chief", "Chief", "moshi", "hc:t12", "human", "t28c", "Lead t28c", "the meeting notes", "https://x.dev"]) {
+    assert.equal(parseInboundBotMessage(`[from ${sender} task:tsk_1] body`), null, sender);
+    assert.equal(parseInboundBotMessage(`[fyi from ${sender}] body`), null, sender);
+  }
+  assert.equal(parseInboundBotMessage("[from task:tsk_1] body"), null);
+  assert.equal(parseInboundBotMessage("[from hal task:tsk_1]"), null);
+});
+
+test("findBotForTask matches [id] and task:id tags exactly", () => {
+  withDir((dir) => {
+    const say = (bot, text) => appendEvent(dir, { fromAddress: bot, fromProgram: `grokbot:${bot}`, toAddress: "t1", text });
+    say("hal", "[jh1] scan");
+    say("wingman", "[from wingman task:tsk_12 card:crd_9] draft");
+    assert.equal(findBotForTask(dir, "t1", "jh1").address, "hal");
+    assert.equal(findBotForTask(dir, "t1", "tsk_12").address, "wingman");
+    assert.equal(findBotForTask(dir, "t1", "tsk_1"), null); // a prefix of another ID
+    assert.equal(findBotForTask(dir, "t2", "jh1"), null);
+  });
 });
 
 test("out (with HC_TERMINAL_ID) and in (without HC_TERMINAL_ID) resolve to one live bridge thread", () => {
@@ -172,9 +206,12 @@ test("hc shim automatically logs external tagged bot sends while ignoring plain 
     // Tagged Grok Bot & HAL sends land in their respective bridge threads.
     assert.equal(spawnSync(shim, ["send", "grokbot-bridge", "[grokbot task t42] check PR"], { encoding: "utf8", env }).status, 0);
     assert.equal(spawnSync(shim, ["send", "grokbot-bridge", "[grokbot/hal task jh2] round 2"], { encoding: "utf8", env }).status, 0);
+    assert.equal(spawnSync(shim, ["send", "grokbot-bridge", "[from wingman task:tsk_7] draft"], { encoding: "utf8", env }).status, 0);
+    assert.equal(spawnSync(shim, ["send", "grokbot-bridge", "[from chief task:tsk_8] check"], { encoding: "utf8", env }).status, 0);
 
     const idx = readIndex(storeDir);
-    assert.deepEqual(Object.keys(idx.threads).sort(), ["grokbot--t1tr", "hal--t1tr"]);
+    assert.deepEqual(Object.keys(idx.threads).sort(), ["grokbot--t1tr", "hal--t1tr", "t1tr--wingman"]);
+    assert.equal(idx.threads["t1tr--wingman"].lastPreview, "[tsk_7] draft");
     assert.equal(idx.threads["grokbot--t1tr"].lastPreview, "[t42] check PR");
     assert.equal(idx.threads["hal--t1tr"].lastPreview, "[jh2] round 2");
   });

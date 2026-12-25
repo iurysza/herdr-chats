@@ -712,6 +712,8 @@ export function harnessGlyph(programKey) {
       : (parts[0]?.slice(0, 2) || "G").toUpperCase();
     return { text: letters, tone: "ansi6" };
   }
+  if (k === "proj") return { text: "P", tone: "accent" };
+  if (k === "clockwork") return { text: "Cw", tone: "ansi3" };
   if (k.includes("pi")) return { text: "π", tone: "ansi5" };
   if (k.includes("claude")) return { text: "C", tone: "blocked" };
   if (k.includes("codex")) return { text: "X", tone: "ansi2" };
@@ -1055,6 +1057,13 @@ export function rawEventFile(storeDir, message) {
 
 const joinDot = (...parts) => parts.filter((p) => p !== null && p !== undefined && String(p) !== "").join(" · ");
 
+/** Canonical event ID of a local message (same rule as `localEventId` in lib/store.mjs). */
+function localEventId(transport, id) {
+  if (/^[a-z][a-z0-9-]*:/i.test(id)) return id;
+  const prefix = transport === "grokbot-webhook" ? "gb" : transport.startsWith("proj-") ? "proj" : "hc";
+  return `${prefix}:${id}`;
+}
+
 /** Key-value provenance of one message, remote or local, for the inspector. */
 export function provenanceRows(message, thread, index = null) {
   if (!message) return [];
@@ -1086,7 +1095,8 @@ export function provenanceRows(message, thread, index = null) {
   }
   const fromBot = isExternalBot(index?.agents?.[message.from]) || isExternalBot({ program: message.fromProgram });
   const toBot = isExternalBot(index?.agents?.[message.to]) || isExternalBot({ program: message.toProgram });
-  const transport = toBot ? "grokbot-webhook" : "hc";
+  const transport = message.transport || (toBot ? "grokbot-webhook" : "hc");
+  const meta = message.meta && typeof message.meta === "object" ? message.meta : {};
   return [
     { label: "transport", value: transport },
     { label: "boundary", value: boundaryLabel(fromBot ? "ext->local" : toBot ? "local->ext" : "local<->local") },
@@ -1095,7 +1105,10 @@ export function provenanceRows(message, thread, index = null) {
     { label: "from", value: joinDot(message.fromName, message.fromProgram, message.from) || "—", terminal: fromBot ? null : (message.fromAddress || null) },
     { label: "to", value: joinDot(message.toName, message.toProgram, message.to) || "—", terminal: toBot ? null : (message.toAddress || null) },
     ...(index?.agents?.[message.from]?.sessionId ? [{ label: "session", value: index.agents[message.from].sessionId }] : []),
-    { label: "event", value: message.id ? `${transport === "hc" ? "hc" : "gb"}:${message.id}` : "—" },
+    ...[["project", meta.project], ["task", meta.taskId], ["card", meta.cardId], ["channel", meta.channel]]
+      .filter(([, value]) => value)
+      .map(([label, value]) => ({ label, value: String(value) })),
+    { label: "event", value: message.id ? localEventId(transport, String(message.id)) : "—" },
   ];
 }
 
@@ -1164,6 +1177,8 @@ function splitOptionalSenderPrefix(rest) {
  * Handles:
  * - `[topic-slug] done|needs-iury|blocked|working|in_progress|in_review Sender: body`
  * - `[reply proj task:slug status:done] body` / `[from chief task:slug card:crd_...] body`
+ * - `[fyi from chief card:crd_...] body`
+ * - `[crew reviewer run:crun_... ...] body` / `[crew follow-up crun_...] body`
  * - `[agent-infra] crd_... (t2ws) body`
  * - `[bot task id] body`
  */
@@ -1180,9 +1195,13 @@ export function parseStructuredMessage(text) {
   let rest = head[2].trim();
   if (!bracket || !rest) return plain;
 
-  // Pattern B: `[reply agent-infra task:slug status:done]` or `[from chief task:slug card:crd_...]`
-  if (/^(?:reply|from)\s+/i.test(bracket)) {
-    const tokens = bracket.split(/\s+/);
+  // Pattern E: `[crew <role> run:<id> ...]` and `[crew follow-up <id>]`: name the role, not the run.
+  const crew = /^crew\s+(?:(follow-up)\s+\S+$|(\S+)\s+(?:\S+\s+)*?run:\S+)/i.exec(bracket);
+  if (crew) return { ...plain, structured: true, tag: `crew ${crew[1] || crew[2]}`, body: rest };
+
+  // Pattern B: `[reply agent-infra task:slug status:done]`, `[from chief task:slug card:crd_...]` or `[fyi from chief ...]`
+  if (/^(?:reply|(?:fyi\s+)?from)\s+/i.test(bracket)) {
+    const tokens = bracket.replace(/^fyi\s+/i, "").split(/\s+/);
     let tag = null;
     let status = null;
     let statusTone = null;

@@ -6,10 +6,10 @@
 // Only message bodies are stored. Never throws, always exits 0.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendEvent, cleanDisplayName, defaultStoreDir, participantIdFor, readIndex } from "../lib/store.mjs";
+import { HC_GET_TIMEOUT_MS, findRealHc, terminalFromInfo } from "../lib/hc-info.mjs";
+import { appendEvent, defaultStoreDir, participantIdFor, readIndex } from "../lib/store.mjs";
 
 const MAX_TEXT = 4000;
 const DEFAULT_BRIDGE_REF = "grokbot-bridge";
@@ -25,6 +25,12 @@ const KNOWN_BOT_NAMES = new Map([
 ]);
 const SAFE_BOT_RE = /^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,31}$/;
 const INBOUND_TAG_RE = /^\[([a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,31})\s+(task|note)\s+([^\]]+)\]\s*(.*)$/is;
+// `proj tell` tags: "[from <sender> task:<id> card:<id>] body" and "[fyi from <sender> card:<id>] body".
+const TELL_TAG_RE = /^\[(fyi\s+)?from\s+([^\]\n]+)\]\s*(.*)$/is;
+const TAG_FIELD_RE = /^(?:task|card|project|channel|status):/i;
+const SCOPED_BOT_RE = /^grokbot[/:](.+)$/i;
+// Senders that are local agents or tools, not external bots: Leads, Chief channels, terminals.
+const LOCAL_SENDER_RE = /^(?:lead|chief|moshi|hc|human|proj|t\d[0-9a-z]*)$/i;
 
 export const clipText = (s) => (s.length > MAX_TEXT ? s.slice(0, MAX_TEXT - 1) + "…" : s);
 const str = (v) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
@@ -37,9 +43,10 @@ function titleCaseSlug(slug) {
     .join(" ");
 }
 
-/** Normalize a bot label (e.g. "HAL", "Seek Deep", "grokbot") into a safe peer descriptor. */
+/** Normalize a bot label (e.g. "HAL", "Seek Deep", "grokbot/hal", "grokbot") into a safe peer descriptor. */
 export function resolveBot(raw) {
-  const clean = str(raw).replace(/\s+/g, " ");
+  const label = str(raw).replace(/\s+/g, " ");
+  const clean = (SCOPED_BOT_RE.exec(label)?.[1] ?? label).trim();
   if (!clean || !SAFE_BOT_RE.test(clean)) return { ...DEFAULT_BOT };
   const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   if (!slug || slug === "grokbot" || slug === "grok-bot" || slug === "human") return { ...DEFAULT_BOT };
@@ -50,31 +57,50 @@ export function resolveBot(raw) {
   return { address, name, program: `grokbot:${address}` };
 }
 
+/** Bot named by a tag, or null when a scoped name ("lead:beta", "vps/t3") is not a bot's. */
+function botFromTag(rawTag) {
+  if (!SCOPED_BOT_RE.test(rawTag) && /[/:]/.test(rawTag)) return null;
+  return resolveBot(rawTag);
+}
+
+function parseTellTag(s) {
+  const m = TELL_TAG_RE.exec(s);
+  if (!m) return null;
+  const tokens = m[2].trim().split(/\s+/);
+  const firstField = tokens.findIndex((t) => TAG_FIELD_RE.test(t));
+  const words = firstField < 0 ? tokens : tokens.slice(0, firstField);
+  const sender = words.join(" ");
+  const body = m[3].trim();
+  if (!sender || !body || !SAFE_BOT_RE.test(sender.replace(SCOPED_BOT_RE, "$1")) || LOCAL_SENDER_RE.test(sender)) return null;
+  // Several words are prose ("[from the meeting]") unless they spell a bot we know.
+  if (words.length > 1 && !KNOWN_BOT_NAMES.has(words.join("-").toLowerCase())) return null;
+  const bot = botFromTag(sender);
+  if (!bot) return null;
+  const taskId = tokens.find((t) => /^task:./i.test(t))?.slice(5) || null;
+  return { bot, kind: m[1] ? "note" : "task", taskId, body };
+}
+
 /**
  * Parse a structured inbound bot message:
  *   "[grokbot task t42] body"
  *   "[grokbot/hal task jh1] body"
  *   "[hal task jh1] body"
  *   "[seek-deep note s2] body"
- * Returns null if the text does not start with a structured bot task/note tag.
+ *   "[from hal task:tsk_1] body" and "[fyi from hal] body" (`proj tell`; `taskId` may be null)
+ * Returns null if the text does not start with a structured tag from an external bot.
  */
 export function parseInboundBotMessage(rawText) {
   const s = typeof rawText === "string" ? rawText.trim() : "";
   if (!s) return null;
   const m = INBOUND_TAG_RE.exec(s);
-  if (!m) return null;
-  const rawTag = m[1].trim();
+  if (!m) return parseTellTag(s);
   const kind = m[2].toLowerCase();
   const taskId = m[3].trim();
   const body = m[4].trim();
   if (!taskId || !body) return null;
 
-  let botRaw = rawTag;
-  const scoped = /^grokbot[/:](.+)$/i.exec(rawTag);
-  if (scoped) botRaw = scoped[1];
-  else if (rawTag.includes("/") || rawTag.includes(":")) return null;
-
-  return { bot: resolveBot(botRaw), kind, taskId, body };
+  const bot = botFromTag(m[1].trim());
+  return bot ? { bot, kind, taskId, body } : null;
 }
 
 export function formatOut(payload) {
@@ -113,49 +139,6 @@ export function parseCliArgs(argv) {
   return { pos, bot, bridge };
 }
 
-function detectProgram(info) {
-  if (!info || typeof info !== "object") return null;
-  const raw =
-    info.status?.app ||
-    (info.labels?.["pi.session.file"] && "pi") ||
-    info.foreground?.name ||
-    (Array.isArray(info.argv) && info.argv[0] ? path.basename(String(info.argv[0])) : null);
-  if (!raw) return null;
-  const lower = String(raw).toLowerCase();
-  if (lower.includes("claude")) return "claude";
-  if (lower.includes("codex")) return "codex";
-  if (lower.includes("antigravity") || lower === "agy") return "agy";
-  if (lower.includes("cursor")) return "cursor";
-  if (lower.includes("opencode")) return "opencode";
-  if (lower === "pi") return "pi";
-  return lower;
-}
-
-function extractSessionId(info) {
-  const labels = info?.labels;
-  if (!labels || typeof labels !== "object") return null;
-  for (const k of ["pi.session.file", "pi.session", "agy.session", "antigravity.session", "claude.session", "codex.session"]) {
-    if (typeof labels[k] === "string" && labels[k].trim()) return labels[k].trim();
-  }
-  return null;
-}
-
-function extractAgentPid(info) {
-  const fg = Number(info?.foreground?.pid);
-  const rootPid = Number(info?.pid);
-  if (Number.isInteger(fg) && fg > 0 && fg !== rootPid) return fg;
-  return null;
-}
-
-function findRealHc(env) {
-  if (env.HERDR_CHATS_REAL_HC) return env.HERDR_CHATS_REAL_HC;
-  const localBin = path.join(os.homedir(), ".local", "bin", "hc");
-  if (fs.existsSync(localBin)) return localBin;
-  const coreBin = path.join(os.homedir(), ".local", "share", "herdr-core", "current", "Contents", "MacOS", "herdr-core");
-  if (fs.existsSync(coreBin)) return coreBin;
-  return "hc";
-}
-
 /** Resolve the live bridge terminal (address, fgPid, sessionId, name, program) via `hc get --json`. */
 export function resolveBridge(ref, env = process.env) {
   const target = str(ref) || DEFAULT_BRIDGE_REF;
@@ -164,29 +147,29 @@ export function resolveBridge(ref, env = process.env) {
   try {
     const stdout = execFileSync(findRealHc(env), ["get", "--json", target], {
       encoding: "utf8",
-      timeout: 1500,
+      timeout: HC_GET_TIMEOUT_MS,
       stdio: ["ignore", "pipe", "ignore"],
       env: { ...env, HERDR_CHATS_DISABLE: "1" },
     });
     const info = JSON.parse(stdout);
     if (!info || typeof info !== "object" || !info.address) return fallback;
-    return {
-      address: String(info.address),
-      fgPid: extractAgentPid(info),
-      sessionId: extractSessionId(info),
-      name: cleanDisplayName(info, DEFAULT_BRIDGE_REF),
-      program: detectProgram(info) || "pi",
-      cwd: info.foreground?.cwd || info.cwd || null,
-      turn: Number.isFinite(Number(info.turn)) ? Number(info.turn) : null,
-    };
+    const { isShell, ...terminal } = terminalFromInfo(info, DEFAULT_BRIDGE_REF);
+    return { ...terminal, program: terminal.program || "pi" };
   } catch {
     return fallback;
   }
 }
 
+/** True when a logged message belongs to a task: tagged `[<id>]` or `[... task:<id> ...]`, or by its meta. */
+function isAboutTask(rec, taskId) {
+  if (rec.meta?.taskId === taskId) return true;
+  const tag = typeof rec.text === "string" ? /^\[([^\]\n]*)\]/.exec(rec.text)?.[1] : null;
+  return Boolean(tag) && (tag === taskId || tag.split(/\s+/).includes(`task:${taskId}`));
+}
+
 /**
- * When `out` omits an explicit bot name, look up whether a named bot (e.g. HAL, Seek Deep)
- * sent an inbound task with `[<taskId>]` to this bridge session, so replies land in the same thread.
+ * When a reply names no bot, look up whether a named bot (e.g. HAL, Seek Deep) sent this task
+ * to this session, so the reply lands in the same thread.
  */
 export function findBotForTask(storeDir, bridgeId, taskId) {
   if (!storeDir || !bridgeId || !taskId) return null;
@@ -201,7 +184,6 @@ export function findBotForTask(storeDir, bridgeId, taskId) {
   }
   candidates.sort((a, b) => (b.thread.lastAt || 0) - (a.thread.lastAt || 0));
 
-  const tagPrefix = `[${taskId}]`;
   for (const { thread, agent } of candidates) {
     try {
       const raw = fs.readFileSync(path.join(storeDir, "threads", `${thread.id}.jsonl`), "utf8");
@@ -209,7 +191,7 @@ export function findBotForTask(storeDir, bridgeId, taskId) {
       for (let i = lines.length - 1; i >= 0; i--) {
         try {
           const rec = JSON.parse(lines[i]);
-          if (rec.from === agent.id && typeof rec.text === "string" && rec.text.startsWith(tagPrefix)) {
+          if (rec.from === agent.id && isAboutTask(rec, taskId)) {
             return { address: agent.address || agent.id, name: agent.name || agent.id, program: agent.program };
           }
         } catch { /* skip bad line */ }
@@ -275,7 +257,7 @@ export function buildEvent(argv, ts = Date.now(), opts = {}) {
       const tagged = parseInboundBotMessage(rest[0]);
       if (!tagged) return null;
       const bot = explicitBot ? resolveBot(explicitBot) : tagged.bot;
-      return makeEvent(bot, bridge, `[${tagged.taskId}] ${tagged.body}`, ts);
+      return makeEvent(bot, bridge, tagged.taskId ? `[${tagged.taskId}] ${tagged.body}` : tagged.body, ts);
     }
     const [taskId, ...t] = rest;
     const rawBody = t.join(" ").trim();
@@ -295,6 +277,8 @@ export function buildEvent(argv, ts = Date.now(), opts = {}) {
 }
 
 function main() {
+  // `proj reply` sends through grokbot-send with logging off and logs the reply itself.
+  if (process.env.HERDR_CHATS_DISABLE === "1") process.exit(0);
   try {
     const argv = process.argv.slice(2);
     const { pos, bridge: cliBridge, bot: cliBot } = parseCliArgs(argv);
