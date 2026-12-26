@@ -515,6 +515,26 @@ assert.equal(focusCalls, 1);
   assert.equal(p6.statusTone, "done");
   assert.equal(p6.body, "Committed e8d756f");
 
+  // An optional origin sits between task and status. It changes nothing shown, and may take the bracket past 96 characters, up to 240.
+  const reply = (origin, task = "pi-voice-review-fixes") => `[reply agent-infra task:${task}${origin} status:done] Committed e8d756f`;
+  assert.deepEqual(U.parseStructuredMessage(reply(" origin:chief")), p6);
+  const longOrigin = reply(` origin:${"o".repeat(64)}`);
+  assert.ok(longOrigin.indexOf("]") - 1 > 96);
+  assert.deepEqual(U.parseStructuredMessage(longOrigin), p6);
+  assert.equal(U.cleanPreview(longOrigin).text, "Committed e8d756f");
+  const sized = (n) => reply(" origin:chief", "x".repeat(n - "reply agent-infra task: origin:chief status:done".length));
+  assert.equal(sized(240).indexOf("]") - 1, 240);
+  assert.equal(U.parseStructuredMessage(sized(240)).status, "done");
+  for (const bad of [
+    sized(241),
+    reply(` origin:${"o".repeat(65)}`), // origin tag too long
+    reply(" origin:", "x".repeat(80)), // empty origin
+    reply("", "x".repeat(80)), // no origin: the 96 limit still holds
+    `[reply agent-infra origin:chief task:${"x".repeat(80)} status:done] body`, // wrong order
+    `[from chief task:${"x".repeat(80)} origin:chief status:done] body`, // not a reply
+    longOrigin.replace("] ", "]("), // markdown link
+  ]) assert.deepEqual([U.parseStructuredMessage(bad).structured, U.parseStructuredMessage(bad).body], [false, bad]);
+
   const p7 = U.parseStructuredMessage("[from chief task:pi-voice card:crd_01M9ZV] Iury asked for an update");
   assert.equal(p7.structured, true);
   assert.equal(p7.tag, "pi-voice");

@@ -1172,11 +1172,16 @@ function splitOptionalSenderPrefix(rest) {
   return { senderLabel: candidate, body };
 }
 
+// A leading `[bracket]` followed by whitespace, never a `[label](url)` markdown link.
+const TAG_HEAD_RE = /^\[([^\]\n]{1,96})\]\s+([\s\S]+)$/;
+// A reply that says where its request came from outgrows that limit, so this exact shape alone may run to 240 characters.
+const ORIGIN_REPLY_RE = /^\[(?=[^\]\n]{1,240}\])(reply [^\s\]]+ task:[^\s\]]+ origin:[A-Za-z0-9][A-Za-z0-9._:/@-]{0,63} status:[A-Za-z_-]+)\]\s+([\s\S]+)$/;
+
 /**
  * Parse structured agent report/status prefixes while preserving plain conversational messages untouched.
  * Handles:
  * - `[topic-slug] done|needs-iury|blocked|working|in_progress|in_review Sender: body`
- * - `[reply proj task:slug status:done] body` / `[from chief task:slug card:crd_...] body`
+ * - `[reply proj task:slug origin:tag status:done] body` (`origin:` optional, not shown) / `[from chief task:slug card:crd_...] body`
  * - `[fyi from chief card:crd_...] body`
  * - `[crew reviewer run:crun_... ...] body` / `[crew follow-up crun_...] body`
  * - `[agent-infra] crd_... (t2ws) body`
@@ -1188,8 +1193,7 @@ export function parseStructuredMessage(text) {
   const trimmed = raw.trim();
   if (!trimmed.startsWith("[")) return plain;
 
-  // Match leading `[bracket]` followed by whitespace (never `[label](url)` markdown links).
-  const head = /^\[([^\]\n]{1,96})\]\s+([\s\S]+)$/.exec(trimmed);
+  const head = TAG_HEAD_RE.exec(trimmed) || ORIGIN_REPLY_RE.exec(trimmed);
   if (!head) return plain;
   const bracket = head[1].trim();
   let rest = head[2].trim();
