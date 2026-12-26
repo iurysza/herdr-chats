@@ -70,6 +70,9 @@ import {
   threadJumpAddress,
   windowMessages,
 } from "./model.js";
+import { blank } from "./ui/parts.js";
+import { button } from "./ui/button.js";
+import { BADGE, RADIUS, ROW, TEXT } from "./ui/tokens.js";
 
 const MOD = "mods/chats";
 const STORE_REL = ".local/state/herdr-chats";
@@ -94,25 +97,25 @@ const withMono = (font, el) => el.font_family(font);
 
 function keycap(label, t, font) {
   return div()
-    .min_w(17)
-    .h(17)
-    .px(4)
+    .min_w(BADGE.sm.h)
+    .h(BADGE.sm.h)
+    .px(BADGE.sm.px)
     .flex()
     .flex_none()
     .items_center()
     .justify_center()
-    .rounded(4)
+    .rounded(RADIUS.sm)
     .bg(t.surface)
     .border_1()
     .border_color(alpha(t.foreground, "14"))
     .font_family(font)
-    .text_size(10.5)
+    .text_size(BADGE.sm.text)
     .font_medium()
     .text_color(t.muted)
     .child(label);
 }
 
-function programBadge(t, font, programKey, programObj, size = 18, radius = 5) {
+function programBadge(t, font, programKey, programObj, size = 18, radius = RADIUS.sm) {
   if (programObj?.icon) {
     const iconSize = size >= 24 ? size - 8 : size >= 20 ? size - 6 : size - 2;
     const icon = programObj.tint
@@ -144,7 +147,7 @@ function programBadge(t, font, programKey, programObj, size = 18, radius = 5) {
   }
   const g = harnessGlyph(programKey);
   const toneColor = t[g.tone] ?? t.muted;
-  const textSize = size <= 16 ? 9.5 : size <= 20 ? 10.5 : size <= 24 ? 11.5 : 12.5;
+  const textSize = size <= 20 ? TEXT.micro : size <= 24 ? TEXT.label : TEXT.body;
   return h_flex()
     .size(size)
     .flex_none()
@@ -1188,7 +1191,7 @@ export default class Chats extends View {
       .py(8)
       .gap(10)
       .items_center()
-      .rounded(8)
+      .rounded(RADIUS.lg)
       .border_1()
       .border_color(active ? alpha(t.accent, "40") : "#00000000")
       .bg(active ? t.selected : "#00000000")
@@ -1201,7 +1204,7 @@ export default class Chats extends View {
         div()
           .flex_none()
           .when(p.exited && !active, (el) => el.opacity(0.65))
-          .child(programBadge(t, font, p.peerProgram, p.peerProgramObj, 28, 8)),
+          .child(programBadge(t, font, p.peerProgram, p.peerProgramObj, ROW.md, RADIUS.lg)),
       )
       .child(
         v_flex()
@@ -1218,19 +1221,19 @@ export default class Chats extends View {
                 div()
                   .min_w(0)
                   .truncate()
-                  .text_size(13)
+                  .text_size(TEXT.title)
                   .when(active, (el) => el.font_semibold())
                   .when(!active, (el) => el.font_medium())
                   .text_color(active ? t.foreground : p.exited ? t.muted : t.foreground)
                   .child(p.peerName),
               )
               .when(showAddr, (el) =>
-                el.child(withMono(font, div().flex_none().text_size(10).text_color(t.dim).child(p.peerAddress))),
+                el.child(withMono(font, div().flex_none().text_size(TEXT.micro).text_color(t.dim).child(p.peerAddress))),
               )
-              .when(Boolean(chipLabel), (el) => el.child(U.quietChip(t, KIT, chipLabel)))
+              .when(Boolean(chipLabel), (el) => el.child(U.quietChip(t, chipLabel)))
               .child(div().flex_1().min_w(4))
               .when(Boolean(relTime), (el) =>
-                el.child(withMono(font, div().flex_none().text_size(10.5).text_color(t.dim).child(relTime))),
+                el.child(withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(relTime))),
               ),
           )
           .child(
@@ -1244,7 +1247,7 @@ export default class Chats extends View {
                   .flex_1()
                   .min_w(0)
                   .truncate()
-                  .text_size(12)
+                  .text_size(TEXT.body)
                   .text_color(t.dim)
                   .child(prev.text || `${p.count} ${p.count === 1 ? "message" : "messages"}`),
               ),
@@ -1265,7 +1268,7 @@ export default class Chats extends View {
     };
 
     if (active.length) {
-      items.push(U.sectionLabel(t, font, KIT, "active", "ACTIVE", String(active.length), { first: true }));
+      items.push(U.sectionLabel(t, KIT, "active", "ACTIVE", String(active.length), { first: true }));
       hadSection = true;
       for (const p of active) pushPeer(p, false);
     } else if (exited.length) {
@@ -1275,20 +1278,20 @@ export default class Chats extends View {
           .px(10)
           .py(10)
           .mt(4)
-          .rounded(8)
+          .rounded(RADIUS.lg)
           .bg(alpha(t.foreground, "05"))
           .border_1()
           .border_color(alpha(t.foreground, "0d"))
-          .child(div().text_size(12).text_color(t.dim).child("No active chats right now")),
+          .child(div().text_size(TEXT.body).text_color(t.dim).child("No active chats right now")),
       );
       hadSection = true;
     }
 
     if (exited.length) {
       items.push(
-        U.sectionLabel(t, font, KIT, "closed", "CLOSED", String(exited.length), {
+        U.sectionLabel(t, KIT, "closed", "CLOSED", String(exited.length), {
           first: !hadSection,
-          onClick: (_e, cx) => this.toggleExited(cx),
+          onClick: (cx) => this.toggleExited(cx),
           open: this.exitedOpen,
         }),
       );
@@ -1327,7 +1330,7 @@ export default class Chats extends View {
         .when(topMargin > 0, (el) => el.mt(topMargin))
         .w(260)
         .max_w_full()
-        .rounded(8)
+        .rounded(RADIUS.md)
         .overflow_hidden()
         .bg(t.background)
         .border_1()
@@ -1352,7 +1355,7 @@ export default class Chats extends View {
             .child(
               relImg
                 ? image(relImg).size_full()
-                : div().text_size(11).text_color(t.dim).child(imgFailed ? "Image unavailable" : "Loading preview…"),
+                : div().text_size(TEXT.label).text_color(t.dim).child(imgFailed ? "Image unavailable" : "Loading preview…"),
             ),
         )
         .child(
@@ -1371,7 +1374,7 @@ export default class Chats extends View {
                 .flex_1()
                 .min_w(0)
                 .truncate()
-                .text_size(11)
+                .text_size(TEXT.label)
                 .font_medium()
                 .text_color(hot ? t.foreground : t.muted)
                 .child(att.name || "image"),
@@ -1382,7 +1385,7 @@ export default class Chats extends View {
                 .gap(5)
                 .items_center()
                 .when(Boolean(sizeLabel), (el) =>
-                  el.child(withMono(font, div().text_size(10.5).text_color(t.dim).child(sizeLabel))),
+                  el.child(withMono(font, div().text_size(TEXT.label).text_color(t.dim).child(sizeLabel))),
                 )
                 .child(
                   svg(`${MOD}/icons/external-link.svg`)
@@ -1403,7 +1406,7 @@ export default class Chats extends View {
       .p(7)
       .gap(8)
       .items_center()
-      .rounded(8)
+      .rounded(RADIUS.md)
       .bg(t.background)
       .border_1()
       .border_color(hot ? alpha(t.foreground, "24") : t.border)
@@ -1423,7 +1426,7 @@ export default class Chats extends View {
           .flex_none()
           .items_center()
           .justify_center()
-          .rounded(6)
+          .rounded(RADIUS.sm)
           .bg(alpha(t.foreground, "0c"))
           .child(svg(`${MOD}/icons/paperclip.svg`).size(13).text_color(hot ? t.foreground : t.muted)),
       )
@@ -1432,9 +1435,9 @@ export default class Chats extends View {
           .flex_1()
           .min_w(0)
           .gap(1)
-          .child(div().truncate().text_size(12).font_medium().text_color(t.foreground).child(att.name || "attachment"))
+          .child(div().truncate().text_size(TEXT.body).font_medium().text_color(t.foreground).child(att.name || "attachment"))
           .when(Boolean(sizeLabel), (el) =>
-            el.child(withMono(font, div().text_size(10.5).text_color(t.dim).child(sizeLabel))),
+            el.child(withMono(font, div().text_size(TEXT.label).text_color(t.dim).child(sizeLabel))),
           ),
       )
       .child(
@@ -1459,26 +1462,14 @@ export default class Chats extends View {
           .py(4)
           .justify_center()
           .child(
-            h_flex()
-              .id("chats-load-earlier")
-              .h(26)
-              .px(11)
-              .items_center()
-              .rounded(999)
-              .bg(t.surface)
-              .border_1()
-              .border_color(t.border)
-              .hover((s) => s.bg(t.hover))
-              .cursor_pointer()
-              .role("button")
-              .text_size(11)
-              .font_medium()
-              .text_color(t.muted)
-              .on_click((_e, cx) => {
+            button(t, "chats-load-earlier", {
+              variant: "outline",
+              text: `Show ${Math.min(hiddenCount, DEFAULT_MSG_WINDOW)} earlier (${hiddenCount} hidden)`,
+              act: (cx) => {
                 this.msgWindow += DEFAULT_MSG_WINDOW;
                 cx.notify();
-              })
-              .child(`Show ${Math.min(hiddenCount, DEFAULT_MSG_WINDOW)} earlier (${hiddenCount} hidden)`),
+              },
+            }),
           ),
       );
     }
@@ -1542,7 +1533,7 @@ export default class Chats extends View {
               .mt(2)
               .flex_none()
               .on_hover((on, cx) => this.setHot(avatarId, on, cx))
-              .child(programBadge(t, font, senderProgram, senderProgramObj, 24, 7)),
+              .child(programBadge(t, font, senderProgram, senderProgramObj, ROW.sm, RADIUS.md)),
           )
             .anchor(rightSide ? "bottom_right" : "bottom_left")
             .when(avatarHot, (pop) =>
@@ -1554,14 +1545,14 @@ export default class Chats extends View {
                   .py(4)
                   .gap(5)
                   .items_center()
-                  .rounded(6)
+                  .rounded(RADIUS.md)
                   .border_1()
                   .border_color(t.border)
                   .bg(t.chrome)
                   .shadow_md()
-                  .child(div().text_size(11.5).font_medium().text_color(t.foreground).child(senderName))
+                  .child(div().text_size(TEXT.body).font_medium().text_color(t.foreground).child(senderName))
                   .when(senderExited || senderBot, (el) =>
-                    el.child(div().text_size(10.5).text_color(t.dim).child(senderBot ? "Bot" : "Closed")),
+                    el.child(div().text_size(TEXT.label).text_color(t.dim).child(senderBot ? "Bot" : "Closed")),
                   ),
               ),
             );
@@ -1578,13 +1569,13 @@ export default class Chats extends View {
               div()
                 .max_w(190)
                 .truncate()
-                .text_size(11.5)
+                .text_size(TEXT.body)
                 .font_semibold()
                 .text_color(nameColor)
                 .child(senderName),
             )
             .when(Boolean(clockText), (el) =>
-              el.child(withMono(font, div().flex_none().text_size(10.5).text_color(t.dim).child(clockText))),
+              el.child(withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(clockText))),
             )
         : null;
 
@@ -1594,7 +1585,7 @@ export default class Chats extends View {
         .when(isMediaOnly, (el) => el.p(4))
         .when(isFilesOnly, (el) => el.p(5))
         .when(!isMediaOnly && !isFilesOnly, (el) => el.px(16).py(13))
-        .rounded(12)
+        .rounded(RADIUS.lg)
         .bg(bubbleBg)
         .border_1()
         .border_color(bubbleBorder)
@@ -1667,48 +1658,7 @@ export default class Chats extends View {
       : meName
         ? `Messages between ${meName} and other agents through hc send appear here.`
         : "Messages sent or received through hc send appear here as 1:1 threads.";
-    return v_flex()
-      .flex_1()
-      .w_full()
-      .px(24)
-      .items_center()
-      .justify_center()
-      .child(
-        v_flex()
-          .w_full()
-          .max_w(296)
-          .px(20)
-          .py(22)
-          .gap(8)
-          .items_center()
-          .rounded(12)
-          .bg(t.surface)
-          .border_1()
-          .border_color(alpha(t.border, "cc"))
-          .child(
-            h_flex()
-              .size(38)
-              .mb(2)
-              .flex_none()
-              .items_center()
-              .justify_center()
-              .rounded(10)
-              .bg(alpha(t.foreground, "0a"))
-              .border_1()
-              .border_color(alpha(t.foreground, "14"))
-              .child(svg(`${MOD}/icons/message-square.svg`).size(17).text_color(t.muted)),
-          )
-          .child(div().text_size(13).font_semibold().text_color(t.foreground).child(title))
-          .child(
-            div()
-              .text_center()
-              .whitespace_normal()
-              .text_size(12)
-              .line_height("18px")
-              .text_color(t.muted)
-              .child(helper),
-          ),
-      );
+    return blank(t, "chats-empty", { icon: `${MOD}/icons/message-square.svg`, title, hint: helper }).flex_1().min_h(0);
   }
 
   render(cx) {
@@ -1887,18 +1837,9 @@ export default class Chats extends View {
             .bg(t.chrome)
             .border_b_1()
             .border_color(t.border)
-            .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Agent Chat"))
+            .child(div().text_size(TEXT.title).font_semibold().text_color(t.foreground).child("Agent Chat"))
             .child(
-              h_flex()
-                .id("chats-overlay-close")
-                .size(24)
-                .items_center()
-                .justify_center()
-                .rounded(6)
-                .hover((s) => s.bg(t.hover))
-                .cursor_pointer()
-                .on_click(() => closeOverlay(props().overlay))
-                .child(svg(`${MOD}/icons/x.svg`).size(14).text_color(t.muted)),
+              button(t, "chats-overlay-close", { icon: `${MOD}/icons/x.svg`, label: "Close Agent Chat", act: () => closeOverlay(props().overlay) }),
             ),
         ),
       )
@@ -1950,7 +1891,7 @@ export default class Chats extends View {
       .when(mode === "list", (el) => {
         const any = sections.channels.length + sections.remote.length + sections.local.length > 0;
         return el
-          .child(U.filterBar(this, t, font, KIT, sections))
+          .child(U.filterBar(this, t, KIT, sections))
           .child(any ? U.computerList(this, t, font, KIT, sections, this.localOpen) : U.computerEmpty(t, KIT, this.filter));
       })
       // My Computer: remote TalkTo thread (unified single header).

@@ -154,13 +154,13 @@ Start with the [Herdr Chats knowledge base](./ai-artifacts/_index.md). It define
 
 ## Checks
 
-Run the shim integration suite, pure model assertions and Herdr App mod check:
+Run the shim integration suite, pure model assertions, the size scale check, the Herdr App mod check and the vendored file check:
 
 ```sh
-node --test tests/*.test.mjs
-node mod/chats/check-chats.cjs
-herdr-app check ~/.config/herdr-app/mods/chats
+scripts/check.sh
 ```
+
+Text sizes, corners and repeated pieces come from Herdr Inbox's shared scale, vendored in `mod/chats/ui/`. Do not edit those copies: change them in Herdr Inbox, then run `scripts/vendor-ui.sh <inbox commit>`.
 
 ## Licence
 
