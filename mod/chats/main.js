@@ -20,12 +20,14 @@ import {
   setShared,
   settings,
   shared,
+  spaces,
   terminals,
   theme,
   watchFolder,
   window as appWindow,
 } from "herdr";
 import { askPanelFocus, slotInFront, watchPanelFocus } from "./panel-focus.js";
+import { uiSurface } from "./ui-surface.js";
 import * as U from "./unified.js";
 import {
   DEFAULT_MSG_WINDOW,
@@ -67,6 +69,7 @@ import {
   remoteRow,
   seenFingerprint,
   threadHeaderMeta,
+  threadElements,
   threadJumpAddress,
   windowMessages,
 } from "./model.js";
@@ -303,11 +306,13 @@ export default class Chats extends View {
       this.asyncCx = acx;
       await this.reloadIndex(acx, true);
     });
+    const ui = uiSurface({ mod: "chats", read: () => this.uiRead() });
     cx.spawn(async (acx) => {
       this.asyncCx = acx;
       while (!this.closed) {
         const c = await nextCommand();
         if (this.closed) return;
+        if (ui(c, acx)) continue;
         this.onCommand(c, acx);
       }
     });
@@ -662,9 +667,15 @@ export default class Chats extends View {
     });
   }
 
-  applyFocusAndJump() {
+  /** A jump asked for and not yet followed, or null. */
+  waitingJump() {
     const jump = shared(JUMP_KEY);
-    if (jump && Number(jump.n) > this.lastJumpN && Date.now() - Number(jump.at || 0) < 10_000) {
+    return jump && Number(jump.n) > this.lastJumpN && Date.now() - Number(jump.at || 0) < 10_000 ? jump : null;
+  }
+
+  applyFocusAndJump() {
+    const jump = this.waitingJump();
+    if (jump) {
       this.lastJumpN = Number(jump.n);
       if (jump.agent) this.lastAgent = jump.agent;
       if (jump.threadId) {
@@ -1010,6 +1021,45 @@ export default class Chats extends View {
     this.hot = null;
     run("agent.focus", { terminal: address });
     cx.notify();
+  }
+
+  /** What the state puts on screen: the scope, the list or the thread open in it. Changes nothing, so herdr-ctl reads what render draws. */
+  shownView(snap) {
+    const live = snap.live.live, seen = snap.seen.seen;
+    const peers = this.lastAgent ? this.currentPeers(snap) : [];
+    const scope = this.scopeFor(peers.length);
+    const computer = scope === SCOPE_COMPUTER;
+    const sections = computer ? this.currentSections(snap) : null;
+    const openThread = computer && this.openId ? this.index?.threads?.[this.openId] || null : null;
+    const openRow = !computer || !this.openId ? null : isRemoteThread(openThread)
+      ? remoteRow(openThread, seen)
+      : (this.currentLocalRows(snap).find((r) => r.threadId === this.openId) || null);
+    const peerLanding = defaultPeerLanding(peers);
+    const showPeerList = !computer && peers.length > 0 && (this.showAll !== null ? this.showAll : peerLanding.showList);
+    const activePeer = computer
+      ? (openRow?.kind === "local" ? openRow.peer : null)
+      : showPeerList
+        ? null
+        : (peers.find((p) => p.threadId === this.selectedThreadId) ||
+          (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
+          (peerLanding.threadId ? peers.find((p) => p.threadId === peerLanding.threadId) : null) ||
+          null);
+    const shownThreadId = computer ? (openRow ? this.openId : null) : (activePeer?.threadId ?? null);
+    return { live, seen, peers, scope, computer, sections, openThread, openRow, showPeerList, activePeer, shownThreadId };
+  }
+
+  /** The threads for herdr-ctl (ui-surface.js): ids, addresses and which one is open. Never a message, a preview or a name taken from one. */
+  uiRead() {
+    const v = this.shownView({ live: this.liveSnapshot(), seen: this.seenSnapshot() });
+    const id = v.shownThreadId, at = focused()?.terminal;
+    // Not settled: a jump or a focus change the next draw follows, or a thread whose file hasn't been read.
+    const pending = Boolean(this.waitingJump() || (at && at !== this.lastAgent) || (this.reloadingIdx && !this.lastRawIdx) ||
+      (id && (this.loadedThreadId !== id || (this.refreshing.has(id) && !this.threadCache.has(id)))));
+    const rows = v.computer ? flattenSections(v.sections, this.localOpen) : this.visiblePeers(v.peers);
+    const space = spaces().find((s) => s.active)?.id, here = agents().filter((a) => a.space === space).map((a) => a.address);
+    const { elements, outside, openOutside } = threadElements({ threads: this.index.threads, ids: rows.map((r) => r.threadId), openId: id, here, live: v.live });
+    const open = openOutside ? "the open thread is outside this project" : id ? "a thread is open" : "no thread is open";
+    return { pending, elements, info: [v.computer ? "My Computer" : "This agent", open, outside ? `${outside} outside this project, not listed` : ""].filter(Boolean).join(" · ") };
   }
 
   /** Load a thread the render pass wants shown, from cache when it can. */
@@ -1726,8 +1776,8 @@ export default class Chats extends View {
     const snap = checking()
       ? { live: { live: new Map(), key: "" }, seen: { seen: {}, key: "" } }
       : { live: this.liveSnapshot(), seen: this.seenSnapshot() };
-    const live = snap.live.live;
-    const seen = snap.seen.seen;
+    const shown = this.shownView(snap);
+    const { live, seen, scope, computer, sections, openThread, showPeerList, activePeer, shownThreadId } = shown;
     const myLive = this.lastAgent ? live.get(this.lastAgent) : null;
     if (!checking() && this.lastAgent && myLive?.isAgent) {
       this.probeFgPid(this.lastAgent, cx, false);
@@ -1744,17 +1794,11 @@ export default class Chats extends View {
         }
       : null;
 
-    const peers = me ? this.currentPeers(snap) : [];
-    const scope = this.scopeFor(peers.length);
-    const computer = scope === SCOPE_COMPUTER;
+    const { peers, openRow } = shown;
 
     // My Computer: the list, or the thread opened from it.
-    let sections = null;
-    let openRow = null;
-    let openThread = null;
     let cursorJump = null;
     if (computer) {
-      sections = this.currentSections(snap);
       const flat = flattenSections(sections, this.localOpen);
       if (!flat.some((r) => r.threadId === this.cursorId)) this.cursorId = flat[0]?.threadId ?? null;
       const cursorRow = flat.find((r) => r.threadId === this.cursorId) || null;
@@ -1764,21 +1808,13 @@ export default class Chats extends View {
           : (cursorRow.wake?.address || cursorRow.via))
         : null;
       cursorJump = cursorAddr && live.has(cursorAddr) ? cursorAddr : null;
-      if (this.openId) {
-        openThread = this.index?.threads?.[this.openId] || null;
-        openRow = isRemoteThread(openThread)
-          ? remoteRow(openThread, seen)
-          : (this.currentLocalRows(snap).find((r) => r.threadId === this.openId) || null);
-        // The thread is gone (index rewritten, or its last live side exited): fall back to the list.
-        if (!openRow && this.lastRawIdx) this.openId = null;
-      }
+      // The thread is gone (index rewritten, or its last live side exited): fall back to the list.
+      if (this.openId && !openRow && this.lastRawIdx) this.openId = null;
     }
     const remoteOpen = Boolean(openRow && openRow.kind !== "local");
     const localOpen = Boolean(openRow && openRow.kind === "local");
 
-    const peerLanding = defaultPeerLanding(peers);
     const { exited: exitedPeers } = partitionPeers(peers);
-    const showPeerList = !computer && peers.length > 0 && (this.showAll !== null ? this.showAll : peerLanding.showList);
     if (!computer && showPeerList) {
       const flatPeers = this.visiblePeers(peers);
       if (!flatPeers.some((p) => p.threadId === this.peerCursorId)) this.peerCursorId = flatPeers[0]?.threadId ?? null;
@@ -1788,19 +1824,10 @@ export default class Chats extends View {
         : null;
     }
 
-    const activePeer = computer
-      ? (localOpen ? openRow.peer : null)
-      : showPeerList
-        ? null
-        : (peers.find((p) => p.threadId === this.selectedThreadId) ||
-          (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
-          (peerLanding.threadId ? peers.find((p) => p.threadId === peerLanding.threadId) : null) ||
-          null);
     if (!checking() && activePeer && !activePeer.exited && !activePeer.external && activePeer.peerAddress !== "human") {
       this.probeFgPid(activePeer.peerAddress, cx, false);
     }
 
-    const shownThreadId = computer ? (openRow ? this.openId : null) : (activePeer?.threadId ?? null);
     this.ensureLoaded(shownThreadId, cx);
     const loaded = Boolean(shownThreadId) && this.loadedThreadId === shownThreadId;
     const messages = loaded ? this.messages : [];

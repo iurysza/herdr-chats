@@ -942,6 +942,22 @@ export function flattenSections(sections, localOpen = false) {
   ];
 }
 
+/**
+ * The threads drawn, plus the one open, as herdr-ctl may see them: only those with a side among `here`, the agents of the space
+ * shown. Ids and addresses only: a display name can come from a message (resolvePeerDisplayName), so none is given.
+ */
+export function threadElements({ threads = {}, ids = [], openId = null, here = [], live = new Map() }) {
+  const mine = new Set(here), elements = [];
+  let outside = 0, openOutside = false;
+  for (const id of new Set([...(openId ? [openId] : []), ...ids])) {
+    const t = threads[id];
+    const sides = t && !isRemoteThread(t) ? [t.aAddress || addressOfParticipant(t.a), t.bAddress || addressOfParticipant(t.b)] : [];
+    if (!sides.some((a) => mine.has(a))) { outside++; openOutside ||= id === openId; continue; }
+    elements.push({ key: `thread:${id}`, role: "thread", label: id, value: id === openId, detail: sides.map((a) => (live.has(a) ? a : `${a} (gone)`)).join(" ↔ ") });
+  }
+  return { elements, outside, openOutside };
+}
+
 export function wakeLabel(wake) {
   const where = wake?.address || addressOfParticipant(wake?.by) || "a terminal";
   const name = wake?.name && wake.name !== where ? ` · ${wake.name}` : "";
