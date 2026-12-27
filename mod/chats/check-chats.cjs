@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, FILTERS, defaultScope, otherScope, nextFilter, boundaryLabel, remoteRow, localRows, rowMatchesFilter, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, programDisplayLabel, transportChipLabel, threadHeaderMeta });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, FILTERS, defaultScope, otherScope, nextFilter, boundaryLabel, remoteRow, localRows, rowMatchesFilter, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, programDisplayLabel, transportChipLabel, threadHeaderMeta });`,
 );
 fn(exportsObj);
 
@@ -802,6 +802,124 @@ assert.equal(focusCalls, 1);
     assert.doesNotMatch(uiFile, /"Exited"|"EXITED"|"exited"/);
     assert.doesNotMatch(uiFile, /statusChip|statusColor/);
   }
+}
+
+// 12. This agent list: this project's workers apart from other projects, bots and Chief.
+{
+  const U = exportsObj;
+  const term = (address, parent, project, role) => ({
+    address, title: address, status: "idle", isAgent: true, isShell: false, programKey: "pi",
+    ...U.projectIdentity({ parent, labels: { ...(project && { project }), ...(role && { "project.role": role }) } }),
+  });
+  const terms = [
+    term("lead", null, "infra", "lead"),
+    term("w1", "lead", "infra", "worker"),
+    term("w2", "oldlead", "infra", "worker"), // its Lead was replaced: the project still places it
+    term("crew", null, "infra", "reviewer"),
+    term("sub", "lead", null, null), // spawned by hand, no project labels
+    term("lead2", null, "blog", "lead"),
+    term("w3", "lead2", "blog", "worker"),
+    term("chief", null, null, "chief"),
+    term("loose", null, null, null),
+    { ...term("gone", "lead", "infra", "worker"), isAgent: false, isShell: true }, // exited, metadata still there
+    term("reused", "lead", "infra", "worker"), // another program now runs under a closed peer's address
+  ];
+  const live = new Map(terms.map((x) => [x.address, x]));
+  const by = (a, b) => U.peerRelation(live.get(a), live.get(b));
+
+  assert.deepEqual(U.projectIdentity({}), { parent: null, project: null, role: null });
+  assert.deepEqual(U.projectIdentity(null), { parent: null, project: null, role: null });
+  for (const w of ["w1", "w2", "crew", "sub"]) assert.equal(by("lead", w), "worker", w);
+  for (const o of ["lead2", "w3", "chief", "loose"]) assert.equal(by("lead", o), "other", o);
+  assert.equal(by("w1", "lead"), "project");
+  assert.equal(by("w1", "w2"), "worker");
+  assert.equal(by("sub", "lead"), "project");
+  assert.equal(by("chief", "loose"), "other"); // two missing projects are not the same project
+  assert.equal(U.peerRelation(null, live.get("w1")), "other");
+  assert.equal(U.peerRelation(live.get("lead"), undefined), "other");
+
+  const indexFor = (me, addrs) => parseIndex(JSON.stringify({
+    version: 1,
+    agents: Object.fromEntries([me, ...addrs].map((a) => [a, { address: a, name: a, program: a === "grokbot" ? "grokbot" : a === "reused" ? "codex" : "pi" }])),
+    threads: Object.fromEntries(addrs.map((a, i) => [`${me}--${a}`, { id: `${me}--${a}`, a: me, b: a, count: 1, lastAt: 1000 - i, lastFrom: a }])),
+  }));
+  const sectionsFor = (me, addrs, map = live) => U.peerSections(peersForAgent(indexFor(me, addrs), me, map, {}), map.get(me));
+  const shape = (secs) => secs.map((s) => [s.label, s.peers.map((p) => p.peerAddress)]);
+
+  // Newest first within a section; a closed worker is Closed even while its terminal still carries project labels.
+  const mixed = sectionsFor("lead", ["lead2", "w1", "gone", "grokbot", "reused", "w2", "chief", "missing"]);
+  assert.deepEqual(shape(mixed), [
+    ["WORKERS", ["w1", "w2"]],
+    ["OTHER PROJECTS", ["lead2", "grokbot", "chief"]],
+    ["CLOSED", ["gone", "reused", "missing"]],
+  ]);
+
+  // Empty sections are left out.
+  assert.deepEqual(shape(sectionsFor("lead", ["w1"])), [["WORKERS", ["w1"]]]);
+  assert.deepEqual(shape(sectionsFor("lead", ["lead2"])), [["OTHER PROJECTS", ["lead2"]]]);
+  assert.deepEqual(shape(sectionsFor("lead", ["gone"])), [["CLOSED", ["gone"]]]);
+  assert.deepEqual(U.peerSections([]), []);
+  // From a worker, its Lead is not a worker and not another project.
+  assert.deepEqual(shape(sectionsFor("w1", ["lead", "w2", "w3"])), [["THIS PROJECT", ["lead", "w2"]], ["OTHER PROJECTS", ["w3"]]]);
+  // No project of its own and no workers: one plain list that does not fold.
+  const plain = sectionsFor("loose", ["lead", "chief"]);
+  assert.deepEqual(shape(plain), [["ACTIVE", ["lead", "chief"]]]);
+  assert.equal(U.flattenPeerSections(plain, new Set(["active"])).length, 2);
+
+  // j/k walk what is drawn: across sections, past folded ones.
+  const walk = (folded) => U.flattenPeerSections(mixed, new Set(folded)).map((p) => p.peerAddress);
+  assert.deepEqual(walk(["closed"]), ["w1", "w2", "lead2", "grokbot", "chief"]);
+  assert.deepEqual(walk(["mine", "closed"]), ["lead2", "grokbot", "chief"]);
+  assert.deepEqual(walk(["others"]), ["w1", "w2", "gone", "reused", "missing"]);
+  assert.deepEqual(walk(["mine", "others", "closed"]), []);
+  assert.equal(walk([]).length, 8);
+
+  // The view's own cursor code, run against a stub.
+  const method = (name, args) => {
+    const from = mainSrc.indexOf(`\n  ${name}(${args}) {`);
+    assert.ok(from >= 0, name);
+    const body = mainSrc.slice(mainSrc.indexOf("{", from) + 1, mainSrc.indexOf("\n  }\n", from));
+    return new Function("flattenPeerSections", "peerSections", "SCOPE_COMPUTER", `return function (${args}) {${body}\n}`)(U.flattenPeerSections, U.peerSections, U.SCOPE_COMPUTER);
+  };
+  const cx = { notify() {} };
+  const opened = [];
+  const stub = {
+    lastAgent: "lead",
+    foldedPeers: new Set(["closed"]),
+    peerCursorId: "lead--w2",
+    peerRowIndex: new Map(),
+    selectedThreadId: "lead--w2",
+    currentScope: () => U.SCOPE_TERMINAL,
+    currentPeers: () => mixed.flatMap((s) => s.peers),
+    liveSnapshot: () => ({ live }),
+    selectThread(id) { opened.push(id); this.selectedThreadId = id; },
+    peerSections: method("peerSections", "peers"),
+    visiblePeers: method("visiblePeers", "peers"),
+    movePeerCursor: method("movePeerCursor", "delta, cx"),
+    togglePeerSection: method("togglePeerSection", "id, cx"),
+    stepPeer: method("stepPeer", "delta, cx"),
+  };
+  stub.movePeerCursor(1, cx);
+  assert.equal(stub.peerCursorId, "lead--lead2");
+  stub.movePeerCursor(-1, cx);
+  assert.equal(stub.peerCursorId, "lead--w2");
+  stub.togglePeerSection("others", cx);
+  stub.movePeerCursor(1, cx);
+  assert.equal(stub.peerCursorId, "lead--w2"); // everything below is folded
+  stub.togglePeerSection("closed", cx);
+  stub.movePeerCursor(1, cx);
+  assert.equal(stub.peerCursorId, "lead--gone");
+  stub.stepPeer(1, cx); // next thread follows the list's order, into a folded section
+  stub.stepPeer(-1, cx);
+  assert.deepEqual(opened, ["lead--lead2", "lead--w2"]);
+
+  // A change in what places a peer invalidates the cached peers.
+  const print = (over) => U.liveFingerprint(new Map([["w1", { ...live.get("w1"), ...over }]]));
+  for (const over of [{ parent: "x" }, { project: "x" }, { role: "lead" }]) assert.notEqual(print(over), print({}));
+
+  // My Computer keeps its own sections and filters.
+  const comp = U.computerSections(indexFor("lead", ["w1", "lead2"]), live, {}, { filter: "local", focusAddress: "lead" });
+  assert.deepEqual(comp.local.map((r) => r.peer.peerAddress), ["w1", "lead2"]);
 }
 
 console.log("check-chats: all assertions passed");

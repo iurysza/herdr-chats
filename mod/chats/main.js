@@ -42,6 +42,7 @@ import {
   dayBounds,
   defaultPeerLanding,
   defaultScope,
+  flattenPeerSections,
   flattenSections,
   formatBytes,
   formatClock,
@@ -61,7 +62,9 @@ import {
   otherScope,
   parseIndex,
   partitionPeers,
+  peerSections,
   peersForAgent,
+  projectIdentity,
   probePidFromHcInfo,
   programDisplayLabel,
   remoteRow,
@@ -205,6 +208,7 @@ function liveTerminalMap(fgPids) {
       isSubagent,
       rawName,
       labels,
+      ...projectIdentity(term),
       status: term.status || null,
       isShell,
       isAgent,
@@ -247,7 +251,7 @@ export default class Chats extends View {
     this.jumpPeerAddress = null;
     this.selectedThreadId = null;
     this.showAll = null; // null = automatic landing (list unless single active peer)
-    this.exitedOpen = false;
+    this.foldedPeers = new Set(["closed"]); // ids of the folded This agent sections
     this.peerCursorId = null;
     this.peerRowIndex = new Map();
     this.msgWindow = DEFAULT_MSG_WINDOW;
@@ -694,7 +698,7 @@ export default class Chats extends View {
         this.jumpPeerAddress = null;
         this.selectedThreadId = null;
         this.showAll = null;
-        this.exitedOpen = false;
+        this.foldedPeers.add("closed");
         this.peerCursorId = null;
         this.inspecting = false;
         this.selMsgId = null;
@@ -887,7 +891,7 @@ export default class Chats extends View {
     this.inspecting = false;
     this.selMsgId = null;
     this.showAll = null;
-    this.exitedOpen = false;
+    this.foldedPeers.add("closed");
     this.selectedThreadId = null;
     this.hot = null;
     this.expandedMsgs.clear();
@@ -906,14 +910,19 @@ export default class Chats extends View {
     cx.notify();
   }
 
-  toggleExited(cx) {
-    this.exitedOpen = !this.exitedOpen;
+  togglePeerSection(id, cx) {
+    if (!this.foldedPeers.delete(id)) this.foldedPeers.add(id);
     cx.notify();
   }
 
+  /** The This agent list's sections, folded or not. */
+  peerSections(peers) {
+    return peerSections(peers, this.liveSnapshot().live.get(this.lastAgent) || null);
+  }
+
+  /** The rows the cursor can reach, in the order they are drawn. */
   visiblePeers(peers) {
-    const { active, exited } = partitionPeers(peers);
-    return [...active, ...(this.exitedOpen ? exited : [])];
+    return flattenPeerSections(this.peerSections(peers), this.foldedPeers);
   }
 
   movePeerCursor(delta, cx) {
@@ -1038,7 +1047,8 @@ export default class Chats extends View {
       if (this.openId && this.cursorId !== this.openId) this.openThread(this.cursorId, cx);
       return;
     }
-    const peers = this.currentPeers();
+    // The list's order, folded sections included: the open thread may sit in one.
+    const peers = flattenPeerSections(this.peerSections(this.currentPeers()));
     if (peers.length <= 1) return;
     const idx = Math.max(0, peers.findIndex((p) => p.threadId === this.selectedThreadId));
     const next = peers[(idx + delta + peers.length) % peers.length];
@@ -1070,7 +1080,7 @@ export default class Chats extends View {
       const peers = this.currentPeers();
       const showList = this.showAll !== null ? this.showAll : defaultPeerLanding(peers).showList;
       if (showList) {
-        const pick = peers.find((p) => p.threadId === this.peerCursorId) || partitionPeers(peers).active[0] || peers[0];
+        const pick = peers.find((p) => p.threadId === this.peerCursorId) || this.visiblePeers(peers)[0] || peers[0];
         if (pick) this.selectThread(pick.threadId, cx);
       } else {
         this.showAll = true;
@@ -1136,7 +1146,9 @@ export default class Chats extends View {
     if (ui.mode === "peers" && ui.showList) {
       if (step) this.movePeerCursor(step, cx);
       else if ((k === "enter" || k === "space") && this.peerCursorId) this.selectThread(this.peerCursorId, cx);
-      else if (k === "c" || k === "e") this.toggleExited(cx);
+      else if (k === "c" || k === "e") this.togglePeerSection("closed", cx);
+      else if (k === "w") this.togglePeerSection("mine", cx);
+      else if (k === "o") this.togglePeerSection("others", cx);
       else if (k === "a" && this.peerCursorId) this.selectThread(this.peerCursorId, cx);
       else return;
       return done();
@@ -1257,21 +1269,11 @@ export default class Chats extends View {
 
   renderAllList(t, font, peers) {
     const now = Date.now();
-    const { active, exited } = partitionPeers(peers);
+    const sections = this.peerSections(peers);
     const items = [];
     const rowIndex = new Map();
-    let hadSection = false;
 
-    const pushPeer = (p, inClosed = false) => {
-      rowIndex.set(p.threadId, items.length);
-      items.push(this.renderPeerRow(t, font, p, now, { inClosed }));
-    };
-
-    if (active.length) {
-      items.push(U.sectionLabel(t, KIT, "active", "ACTIVE", String(active.length), { first: true }));
-      hadSection = true;
-      for (const p of active) pushPeer(p, false);
-    } else if (exited.length) {
+    if (sections.every((sec) => sec.id === "closed")) {
       items.push(
         h_flex()
           .w_full()
@@ -1284,19 +1286,21 @@ export default class Chats extends View {
           .border_color(alpha(t.foreground, "0d"))
           .child(div().text_size(TEXT.body).text_color(t.dim).child("No active chats right now")),
       );
-      hadSection = true;
     }
 
-    if (exited.length) {
+    for (const { id, label, foldable, peers: rows } of sections) {
+      const open = !foldable || !this.foldedPeers.has(id);
       items.push(
-        U.sectionLabel(t, KIT, "closed", "CLOSED", String(exited.length), {
-          first: !hadSection,
-          onClick: (cx) => this.toggleExited(cx),
-          open: this.exitedOpen,
+        U.sectionLabel(t, KIT, id, label, String(rows.length), {
+          first: items.length === 0,
+          onClick: foldable ? (cx) => this.togglePeerSection(id, cx) : null,
+          open: foldable ? open : null,
         }),
       );
-      if (this.exitedOpen) {
-        for (const p of exited) pushPeer(p, true);
+      if (!open) continue;
+      for (const p of rows) {
+        rowIndex.set(p.threadId, items.length);
+        items.push(this.renderPeerRow(t, font, p, now, { inClosed: id === "closed" }));
       }
     }
 

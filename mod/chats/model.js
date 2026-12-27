@@ -500,6 +500,33 @@ export function resolvePeerDisplayName({ peerAddr, storedPeer, livePeer, peerAli
   return `Worker ${peerAddr}`;
 }
 
+export const RELATION_WORKER = "worker";
+export const RELATION_PROJECT = "project";
+export const RELATION_OTHER = "other";
+
+/** The metadata `peerRelation` reads, from a terminal as Herdr describes it. */
+export function projectIdentity(term) {
+  const label = (key) => (typeof term?.labels?.[key] === "string" && term.labels[key].trim()) || null;
+  return {
+    parent: (typeof term?.parent === "string" && term.parent.trim()) || null,
+    project: label("project"),
+    role: label("project.role")?.toLowerCase() || null,
+  };
+}
+
+/**
+ * How a live peer relates to the focused agent: a `worker` it spawned or that serves its project, someone else
+ * in its `project` (its own Lead), or `other` (another project, Chief, a bot, or a terminal that names no project).
+ * Reads live metadata only, never names or paths.
+ */
+export function peerRelation(liveMe, livePeer) {
+  if (!liveMe || !livePeer) return RELATION_OTHER;
+  if (livePeer.parent && livePeer.parent === liveMe.address) return RELATION_WORKER;
+  if (liveMe.parent && liveMe.parent === livePeer.address) return RELATION_PROJECT;
+  if (!liveMe.project || liveMe.project !== livePeer.project) return RELATION_OTHER;
+  return livePeer.role === "lead" || livePeer.role === "chief" ? RELATION_PROJECT : RELATION_WORKER;
+}
+
 /** One 1:1 thread seen from one side (`isA`): who the peer is, whether it is still live, and unread state. */
 export function buildPeer(index, thread, isA, liveMap = new Map(), seenMap = {}) {
   const aAddr = thread.aAddress || addressOfParticipant(thread.a);
@@ -545,6 +572,7 @@ export function buildPeer(index, thread, isA, liveMap = new Map(), seenMap = {})
     status,
     external,
     exited: status === "exited",
+    relation: peerAlive ? peerRelation(liveMe, livePeer) : RELATION_OTHER,
     count: Number(thread.count) || 0,
     lastAt: Number(thread.lastAt) || 0,
     lastFrom: thread.lastFrom || null,
@@ -562,6 +590,30 @@ export function partitionPeers(peers) {
     else active.push(p);
   }
   return { active, exited };
+}
+
+/**
+ * The "This agent" list as drawn: this project's chats, other projects', then closed ones; empty sections are left out.
+ * An agent with no project and no workers has nothing to split, so its live chats stay one ACTIVE section.
+ * Closed chats stay flat: the store keeps no project for a terminal that is gone.
+ */
+export function peerSections(peers, liveMe = null) {
+  const { active, exited } = partitionPeers(peers);
+  const mine = active.filter((p) => p.relation === RELATION_WORKER || p.relation === RELATION_PROJECT);
+  const others = active.filter((p) => !mine.includes(p));
+  const split = mine.length > 0 || Boolean(liveMe?.project);
+  return [
+    { id: "mine", label: mine.every((p) => p.relation === RELATION_WORKER) ? "WORKERS" : "THIS PROJECT", foldable: true, peers: mine },
+    split
+      ? { id: "others", label: "OTHER PROJECTS", foldable: true, peers: others }
+      : { id: "active", label: "ACTIVE", foldable: false, peers: others },
+    { id: "closed", label: "CLOSED", foldable: true, peers: exited },
+  ].filter((s) => s.peers.length > 0);
+}
+
+/** The peers a cursor can land on, in the order they are drawn: folded sections contribute none. */
+export function flattenPeerSections(sections, folded = new Set()) {
+  return sections.flatMap((s) => (s.foldable && folded.has(s.id) ? [] : s.peers));
 }
 
 /**
@@ -1302,7 +1354,7 @@ export function liveFingerprint(liveMap) {
     const prog = l?.program;
     parts.push([
       addr, l?.name, l?.title, l?.projTitle, l?.isSubagent ? 1 : 0, l?.rawName, l?.status, l?.isShell ? 1 : 0,
-      l?.isAgent ? 1 : 0, l?.turn, l?.sessionId, l?.fgPid, l?.programKey,
+      l?.isAgent ? 1 : 0, l?.parent, l?.project, l?.role, l?.turn, l?.sessionId, l?.fgPid, l?.programKey,
       prog ? `${prog.key ?? ""}:${prog.icon ?? ""}:${prog.tint ? 1 : 0}:${prog.agent ? 1 : 0}:${prog.shell ? 1 : 0}` : "",
     ].join("\u0001"));
   }

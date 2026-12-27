@@ -76,6 +76,16 @@ Terminal addresses (`t12`, `t14`) survive after an agent exits to `zsh` or a new
 3. `participantMatchesLive()` rejects a stored participant if the live terminal is a plain shell, has a different foreground PID, runs a different normalized harness, carries a different session ID or has a lower turn counter.
 4. When a peer exits, the surviving agent keeps the thread visible with the peer's frozen stored name and harness, marked `exited: true`. Focusing the exited shell shows zero active peers.
 
+## This agent sections
+
+`peerRelation()` places each live peer from terminal metadata: `parent`, and the `project` and `project.role` labels. Names and paths are never used.
+
+- **Workers**: spawned by the focused agent, or in the same project with any role but `lead` or `chief`. Seen from a worker, the section also holds its Lead and is titled This project.
+- **Other projects**: every other live peer, including bots, Chief and terminals without a `project` label.
+- **Closed**: every exited peer, in one flat list, because the store keeps no project for a terminal that is gone.
+
+`peerSections()` leaves empty sections out. An agent with no project and no workers keeps a single Active section. `liveFingerprint()` must include every field `peerRelation()` reads, or cached peers go stale.
+
 ## GPUI viewer and Herdr Inbox integration
 
 - `mod/chats/main.js` watches `~/.local/state/herdr-chats/` via `watchFolder()`, reloading `index.json` or the active thread only when relevant paths change and evicting unrelated threads from a 30-thread LRU cache.

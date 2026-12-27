@@ -124,6 +124,7 @@ When docked, Inbox cards show a peer-chat badge (highlighted on unread messages)
 | `a` | This terminal: toggle the All peers overview when more than one peer exists |
 | `up` / `down`, `k` / `j` | My Computer: move through the list, or through the messages of a remote thread |
 | `enter` | My Computer: open the selected conversation |
+| `w`, `o`, `c` | This agent: fold or unfold Workers, Other projects or Closed |
 | `l` | My Computer: open or close the LOCAL section |
 | `i` | Show or hide the provenance of the selected message |
 | `cmd-enter` | Focus the local terminal behind the selection: the one a remote conversation woke or spoke through |
