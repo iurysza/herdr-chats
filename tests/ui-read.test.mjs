@@ -10,7 +10,7 @@ const banned = ["setShared", "run", "exec", "hc", "closeOverlay", "readTextFile"
 const fake = {
   "gpui-kit": "export class View {}\nexport const div = null, svg = null, image = null;",
   "gpui-base": "export const v_flex = null, h_flex = null, Popup = null, ScrollHandle = { new: () => ({}) };",
-  herdr: `${reads}\n${banned}\nexport const shared = (k) => globalThis.__host.shared[k], checking = () => true, home = () => "/h", appHome = () => "/a", props = () => ({}), settings = () => ({}), theme = () => ({}), window = () => ({});
+  herdr: `${reads}\n${banned}\nexport const shared = (k) => globalThis.__host.shared[k], checking = () => true, home = () => "/h", appHome = () => "/a", props = () => ({}), settings = () => ({}), theme = () => ({}), window = () => ({}), keys = () => [];
 export const writeTextFile = async (p, t) => { globalThis.__host.files.set(p, t); };`,
 };
 registerHooks({
