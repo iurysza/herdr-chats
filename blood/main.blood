@@ -1,0 +1,146 @@
+/// `log-hc <real hc> <hc arguments>`: run by `bin/hc` after the real `hc` has delivered.
+/// Exits 0 when the message is logged or is not one to log, 1 with a reason on stderr otherwise.
+namespace chatlog.main
+
+priv const LOOKUP_NS: u64 = 1500000000
+priv const MAX_BOT_TEXT: u64 = 4000
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks } {
+        try { run(std.os.args())?; 0 } catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("hc: delivered, but not logged in Herdr Chats: $path: ${kind.message()}")
+                1
+            }
+        }
+    }
+}
+
+priv fn run(argv: [str]) needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+    if argv.is_empty() { return }
+    let .Some(sent) = chatlog.args.parse(argv[1..]) else { return }
+    let ts = std.sys.Clock.wall().ns / 1000000
+    let me = env("HC_TERMINAL_ID")
+    let found = if me.is_empty() || std.text.lower(me) == "human" {
+        from_outside(argv[0], sent, ts)
+    } else {
+        from_terminal(argv[0], me, sent, ts)
+    }
+    if found is .Some(m) { chatlog.store.append(store_dir(), m)? }
+}
+
+priv fn env(name: str) -> str needs { std.sys.Env } { chatlog.text.trim(std.sys.Env.var(name) ?? "") }
+
+priv fn store_dir() -> str needs { std.sys.Env } {
+    let dir = std.sys.Env.var("HERDR_CHATS_DIR") ?? ""
+    if dir.is_empty() { "${std.sys.Env.var("HOME") ?? ""}/.local/state/herdr-chats" } else { dir }
+}
+
+priv fn target_of(s: chatlog.args.Sent) -> str {
+    match s { .Message { target, .. } => target.clone(), .Put { target, .. } => target.clone() }
+}
+
+/// A send from outside Herdr is logged only when an external bot wrote it.
+priv fn from_outside(hc: str, sent: chatlog.args.Sent, ts: i64) -> Option<chatlog.message.Message> needs { std.sys.Process, std.sys.Env, std.sys.Random } {
+    let .Message { target, text } = sent else { return .None }
+    let label = env("HERDR_CHATS_BOT")
+    let tagged = chatlog.bot.parse(text)
+    let bot = if !label.is_empty() { chatlog.bot.resolve(label) } else if tagged is .Some(t) { t.bot.clone() } else { return .None }
+    let .Some(to) = receiver(lookup(hc, target, lookup_env()), target) else { return .None }
+    let body = match tagged { .Some(t) => t.text(), .None => chatlog.text.trim(text) }
+    if body.is_empty() { return .None }
+    .Some(chatlog.message.Message {
+        id: new_id(ts), ts, to,
+        from: chatlog.message.Party { address: bot.address.clone(), name: bot.name.clone(), program: .Some(bot.program.clone()) },
+        text: chatlog.text.clip(chatlog.text.units(body), MAX_BOT_TEXT),
+    })
+}
+
+priv fn from_terminal(hc: str, me: str, sent: chatlog.args.Sent, ts: i64) -> Option<chatlog.message.Message> needs { std.sys.Host, std.tasks.Tasks } {
+    let target = target_of(sent)
+    let vars = lookup_env()
+    let found = std.tasks.par_map_dynamic([me.clone(), target.clone()], 1) { ref => lookup(hc, ref, vars) }
+    if found[0] is .Some(t) && t.shell { return .None }
+    let from = party(found[0], me)
+    let .Some(to) = receiver(found[1], target) else { return .None }
+    if address(found[0], me) == address(found[1], target) { return .None }
+    let (text, attachment): (Vec<u16>, Option<chatlog.message.Attachment>) = match sent {
+        .Message { text, .. } => (chatlog.text.units(text), .None)
+        .Put { file, .. } => ([], .Some(attach(file)))
+    }
+    .Some(chatlog.message.Message { id: new_id(ts), ts, from, to, text, attachment })
+}
+
+priv fn address(found: Option<chatlog.terminal.Terminal>, ref: str) -> str {
+    match found { .Some(t) => t.address.clone(), .None => ref.clone() }
+}
+
+/// Who got the message, or `.None` for a human or a plain shell.
+priv fn receiver(found: Option<chatlog.terminal.Terminal>, ref: str) -> Option<chatlog.message.Party> {
+    if found is .Some(t) && t.shell { return .None }
+    let a = address(found, ref)
+    if a.is_empty() || std.text.lower(a) == "human" { return .None }
+    .Some(party(found, ref))
+}
+
+/// A terminal that `hc` could not describe goes by the name it was called.
+priv fn party(found: Option<chatlog.terminal.Terminal>, ref: str) -> chatlog.message.Party {
+    let bare = chatlog.message.bare_address(address(found, ref))
+    match found {
+        .Some(t) => chatlog.message.Party {
+            address: bare, pid: t.pid, session: t.session.clone(), name: if t.name.is_empty() { ref.clone() } else { t.name.clone() },
+            program: t.program.clone(), cwd: t.cwd.clone(), turn: .Some(t.turn ?? 0.0),
+        }
+        .None => chatlog.message.Party { address: bare, name: ref.clone(), turn: .Some(0.0) }
+    }
+}
+
+/// This environment with logging off, in case the real `hc` is the shim.
+priv fn lookup_env() -> Vec<str> needs { std.sys.Env } {
+    let vars: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if k != "HERDR_CHATS_DISABLE" { vars.push("$k=$v") } }
+    vars.push("HERDR_CHATS_DISABLE=1")
+    vars
+}
+
+priv fn lookup(hc: str, ref: str, vars: Vec<str>) -> Option<chatlog.terminal.Terminal> needs { std.sys.Process } {
+    if hc.is_empty() || ref.is_empty() { return .None }
+    let cmd = std.sys.command(hc)
+    for a in ["get", "--json", ref.clone()] { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, LOOKUP_NS)
+    cmd.env = .Some(vars.clone())
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .None }
+    if out.timed_out || !(out.status is .Code { code: 0 }) { return .None }
+    chatlog.terminal.parse(out.stdout, ref)
+}
+
+priv fn attach(file: str) -> chatlog.message.Attachment needs { std.sys.Fs } {
+    let full = if file.starts_with("/") { file.clone() } else { "${std.sys.Fs.resolve(".") ?? ""}/$file" }
+    let path = std.path.normalize(full)
+    let name = chatlog.terminal.base_name(path)
+    let size: Option<u64> = match try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) {
+        .Ok(st) => .Some(st.len)
+        .Err(_) => .None // it may be gone already
+    }
+    chatlog.message.Attachment { image: is_image(name), path, name, size }
+}
+
+priv fn is_image(name: str) -> bool {
+    let dot = std.text.rfind(name, ".") catch { std.NotFound => return false }
+    if dot == 0 { return false }
+    match std.text.lower(name[dot..]) {
+        ".png" | ".jpg" | ".jpeg" | ".gif" | ".webp" | ".bmp" | ".tiff" | ".svg" => true
+        _ => false
+    }
+}
+
+/// `m_<ms>_<4 base-36 digits>`.
+priv fn new_id(ts: i64) -> str needs { std.sys.Random } {
+    let out = "m_${ts}_"
+    let seed: Vec<u8> = std.sys.Random.bytes(4) catch { std.os.Errno { .. } => [0u8, 0, 0, 0].to_vec() }
+    for b in seed {
+        let d = (b % 36).to_u64()
+        out.push("0123456789abcdefghijklmnopqrstuvwxyz"[d..d + 1])
+    }
+    out
+}

@@ -1,0 +1,88 @@
+/// JavaScript string rules that the store format depends on.
+namespace chatlog.text
+
+/// Whether `c` is in the ECMAScript `\s` class.
+pub fn is_space(c: u32) -> bool {
+    if c < 128 { return c == 32 || (c >= 9 && c <= 13) }
+    c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029
+        || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
+/// `String.prototype.trim`.
+pub fn trim(s: str) -> str {
+    let start: u64 = 0
+    while (start < s.len()) {
+        let d = s.decode_char(start)
+        if !is_space(d.c) { break }
+        start += d.len
+    }
+    let end = s.len()
+    while (end > start) {
+        let p = end - 1
+        while (p > start && !s.is_char_boundary(p)) { p -= 1 }
+        if !is_space(s.decode_char(p).c) { break }
+        end = p
+    }
+    s[start..end].clone()
+}
+
+/// The parts of `s` between runs of white space.
+pub fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = std.text.Builder.with_capacity(s.len())
+    for c in s.chars() {
+        if !is_space(c) {
+            word.push_char(c)
+        } else if word.len() > 0 {
+            out.push(word.finish())
+            word = std.text.Builder.with_capacity(s.len())
+        }
+    }
+    if word.len() > 0 { out.push(word.finish()) }
+    out
+}
+
+pub fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+pub fn is_upper(b: u8) -> bool { b >= 65 && b <= 90 }
+pub fn is_alnum(b: u8) -> bool { is_digit(b) || is_upper(b) || (b >= 97 && b <= 122) }
+
+pub fn has_upper(s: str) -> bool {
+    for i in 0..s.len() { if is_upper(s.byte(i)) { return true } }
+    false
+}
+
+/// `w[0].toUpperCase() + w.slice(1)`.
+pub fn capital(w: str) -> str {
+    if w.is_empty() { return "" }
+    let first = w.decode_char(0).len
+    // The one common letter whose capital is two letters.
+    let head = if w.starts_with("ß") { "SS" } else { std.text.upper(w[0..first]) }
+    "$head${w[first..]}"
+}
+
+/// Message text is kept as UTF-16, because JS cuts it by UTF-16 unit and may keep half a pair.
+pub fn units(s: str) -> Vec<u16> { std.utf16.utf8_to_utf16(s) }
+
+/// At most `max` units, ending in `…` when cut.
+pub fn clip(u: [u16], max: u64) -> Vec<u16> {
+    if u.len() <= max { return u.to_vec() }
+    let out = u[0..max - 1].to_vec()
+    out.push(0x2026)
+    out
+}
+
+/// One line of at most `max` units, for lists.
+pub fn preview(u: [u16], max: u64) -> Vec<u16> {
+    let out: Vec<u16> = []
+    let gap = false
+    for c in u {
+        if is_space(c.to_u32()) {
+            gap = true
+        } else {
+            if gap && !out.is_empty() { out.push(32) }
+            gap = false
+            out.push(c)
+        }
+    }
+    clip(out, max)
+}

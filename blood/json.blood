@@ -1,0 +1,125 @@
+/// Writes compact JSON as `JSON.stringify` does, and reads values as JS would coerce them.
+namespace chatlog.json
+
+/// Whole numbers below this are exact in an f64.
+priv const SAFE: f64 = 9007199254740992.0
+
+/// Starts a member. A comma is due unless the object was just opened: no value ends in `{`.
+pub fn key(mut out: std.bytes.Bytes, name: str) {
+    let n = out.len()
+    if n > 0 && out.view_of()[n - 1] != '{' { out.push_byte(',') }
+    std.json.push_str(mut out, name)
+    out.push_byte(':')
+}
+
+pub fn raw(mut out: std.bytes.Bytes, name: str, json: [u8]) {
+    key(mut out, name)
+    out.push_bytes(json)
+}
+
+pub fn text(mut out: std.bytes.Bytes, name: str, v: str) {
+    key(mut out, name)
+    std.json.push_str(mut out, v)
+}
+
+pub fn opt_text(mut out: std.bytes.Bytes, name: str, v: Option<str>) {
+    match v {
+        .Some(s) => text(mut out, name, s)
+        .None => raw(mut out, name, "null")
+    }
+}
+
+pub fn int(mut out: std.bytes.Bytes, name: str, v: i64) {
+    key(mut out, name)
+    out.push_i64(v)
+}
+
+pub fn opt_int(mut out: std.bytes.Bytes, name: str, v: Option<i64>) {
+    match v {
+        .Some(n) => int(mut out, name, n)
+        .None => raw(mut out, name, "null")
+    }
+}
+
+/// Whole numbers carry no fraction, as in JS.
+pub fn num(mut out: std.bytes.Bytes, name: str, v: f64) {
+    if std.f64.floor(v) == v && v < SAFE && v > -SAFE {
+        int(mut out, name, v.to_i64())
+    } else {
+        raw(mut out, name, std.json.encode(v))
+    }
+}
+
+/// A UTF-16 string. Half of a surrogate pair becomes a `\uXXXX` escape.
+pub fn units(mut out: std.bytes.Bytes, name: str, u: [u16]) {
+    key(mut out, name)
+    out.push_byte('"')
+    let from: u64 = 0
+    for i in 0..u.len() {
+        let c = u[i]
+        let high = std.utf16.is_high_surrogate(c)
+        let low = std.utf16.is_low_surrogate(c)
+        let paired = (high && i + 1 < u.len() && std.utf16.is_low_surrogate(u[i + 1]))
+            || (low && i > 0 && std.utf16.is_high_surrogate(u[i - 1]))
+        if (high || low) && !paired {
+            span(mut out, u[from..i])
+            out.push_str("\\u")
+            for shift in [12u16, 8, 4, 0] {
+                let d = ((c >> shift) & 15).to_u64()
+                out.push_str("0123456789abcdef"[d..d + 1])
+            }
+            from = i + 1
+        }
+    }
+    span(mut out, u[from..])
+    out.push_byte('"')
+}
+
+/// The escaped characters of well-formed UTF-16, without quotes.
+priv fn span(mut out: std.bytes.Bytes, u: [u16]) {
+    let quoted = std.bytes.Bytes.new()
+    std.json.push_str(mut quoted, std.utf16.utf16_to_utf8_lossy(u))
+    out.push_bytes(quoted.view_of()[1..quoted.len() - 1])
+}
+
+/// JS truthiness of a value that may be missing.
+pub fn truthy(n: Option<std.json.DocNode>) -> bool {
+    let .Some(v) = n else { return false }
+    if v.is_null() { return false }
+    if v.as_bool() is .Some(b) { return b }
+    if v.is_number() { return (v.as_f64() ?? 0.0) != 0.0 }
+    if v.as_str_bytes() is .Some(s) { return s.len() > 0 }
+    true
+}
+
+/// A string or number that is not empty or zero, as text.
+pub fn word(n: Option<std.json.DocNode>) -> Option<str> {
+    if !truthy(n) { return .None }
+    let .Some(v) = n else { return .None }
+    if v.is_str() { return v.as_str() }
+    if v.is_number() { return .Some(v.encode()) }
+    .None
+}
+
+/// A string member, trimmed. Anything else is "".
+pub fn trimmed(n: std.json.DocNode, name: str) -> str {
+    match n.get(name) {
+        .Some(v) => chatlog.text.trim(v.as_str() ?? "")
+        .None => ""
+    }
+}
+
+/// `Number(v)`, or `.None` for NaN.
+pub fn number(n: Option<std.json.DocNode>) -> Option<f64> {
+    let .Some(v) = n else { return .None }
+    if v.is_null() { return .Some(0.0) }
+    if v.is_number() { return v.as_f64() }
+    if v.as_bool() is .Some(b) { return .Some(if b { 1.0 } else { 0.0 }) }
+    if v.as_str() is .Some(s) {
+        let t = chatlog.text.trim(s)
+        if t.is_empty() { return .Some(0.0) }
+        let x = std.num.parse_f64(t) catch { std.Malformed { .. } => return .None }
+        return .Some(x)
+    }
+    .None
+}

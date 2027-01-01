@@ -6,6 +6,15 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 mod="$repo/mod/chats"
 fail=0
 
+# Build first, so the shim and parity tests cover the native logger.
+if "$repo/scripts/build-blood.sh" >/dev/null; then
+  (cd "$repo/blood" && "$("$repo/scripts/build-blood.sh" --compiler)" test) || fail=1
+elif "$repo/scripts/build-blood.sh" --compiler >/dev/null 2>&1; then
+  echo "FAIL blood build"; fail=1
+else
+  echo "skip native logger checks (no blood compiler)"
+fi
+
 # One file at a time: the loggers give `hc get` 800 ms, which a busy machine misses with every file running at once.
 node --test --test-concurrency=1 "$repo"/tests/*.test.mjs || fail=1
 for f in "$mod"/check-*.cjs; do node "$f" || fail=1; done

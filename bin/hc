@@ -52,30 +52,34 @@ fi
 RC=$?
 
 if [ "$RC" -eq 0 ]; then
-  SCRIPT_PATH="$0"
-  if [ -L "$SCRIPT_PATH" ]; then
-    LINK_TARGET=$(readlink "$SCRIPT_PATH" 2>/dev/null || true)
-    case "$LINK_TARGET" in
-      /*) SCRIPT_PATH="$LINK_TARGET" ;;
-      *) SCRIPT_PATH="${0%/*}/$LINK_TARGET" ;;
-    esac
-  fi
-  LOG_SCRIPT="${SCRIPT_PATH%/*}/log-hc.mjs"
-  if [ -f "$LOG_SCRIPT" ]; then
-    RUNNER=""
+  # The native logger sits beside this shim. Only the JS fallback pays for readlink and a runtime.
+  RUNNER=""
+  LOGGER="${0%/*}/log-hc"
+  if [ "${HERDR_CHATS_LOGGER:-}" = "js" ] || [ ! -x "$LOGGER" ]; then
+    SCRIPT_PATH="$0"
+    if [ -L "$SCRIPT_PATH" ]; then
+      LINK_TARGET=$(readlink "$SCRIPT_PATH" 2>/dev/null || true)
+      case "$LINK_TARGET" in
+        /*) SCRIPT_PATH="$LINK_TARGET" ;;
+        *) SCRIPT_PATH="${0%/*}/$LINK_TARGET" ;;
+      esac
+    fi
+    LOGGER="${SCRIPT_PATH%/*}/log-hc.mjs"
     if command -v bun >/dev/null 2>&1; then
       RUNNER="bun"
     elif command -v node >/dev/null 2>&1; then
       RUNNER="node"
     fi
-    if [ -n "$RUNNER" ]; then
-      # HERDR_CHATS_SYNC=1 (old opt-in) is now the default and still forces foreground logging.
-      if [ "${HERDR_CHATS_ASYNC:-0}" = "1" ] && [ "${HERDR_CHATS_SYNC:-0}" != "1" ]; then
-        ("$RUNNER" "$LOG_SCRIPT" "$REAL_HC" "$@" </dev/null >/dev/null 2>&1 &)
-      else
-        "$RUNNER" "$LOG_SCRIPT" "$REAL_HC" "$@" </dev/null >/dev/null 2>&1 || true
-      fi
-    fi
+    if [ -z "$RUNNER" ] || [ ! -f "$LOGGER" ]; then exit 0; fi
+  fi
+  # HERDR_CHATS_SYNC=1 (old opt-in) is now the default and still forces foreground logging.
+  if [ "${HERDR_CHATS_ASYNC:-0}" = "1" ] && [ "${HERDR_CHATS_SYNC:-0}" != "1" ]; then
+    (${RUNNER:+"$RUNNER"} "$LOGGER" "$REAL_HC" "$@" </dev/null >/dev/null 2>&1 &)
+  elif [ -n "$RUNNER" ]; then
+    "$RUNNER" "$LOGGER" "$REAL_HC" "$@" </dev/null >/dev/null 2>&1 || true
+  else
+    # A failure is one line on stderr. The message was delivered, so the exit code stays 0.
+    "$LOGGER" "$REAL_HC" "$@" </dev/null >/dev/null || true
   fi
 fi
 

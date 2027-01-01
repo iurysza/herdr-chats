@@ -4,7 +4,7 @@ description: Source-backed runtime architecture of Herdr Chats: hc PATH shim, fo
 
 # Herdr Chats architecture
 
-Herdr Chats splits event capture (`bin/hc`, `bin/log-hc.mjs`, `lib/store.mjs`) from GPUI rendering (`mod/chats/`). Both sides share no runtime process and communicate only through `~/.local/state/herdr-chats/`. See [CONTEXT.md](./CONTEXT.md) for canonical terms.
+Herdr Chats splits event capture (`bin/hc`, `blood/`, `bin/log-hc.mjs`, `lib/store.mjs`) from GPUI rendering (`mod/chats/`). Both sides share no runtime process and communicate only through `~/.local/state/herdr-chats/`. See [CONTEXT.md](./CONTEXT.md) for canonical terms.
 
 ## Component boundaries
 
@@ -54,9 +54,9 @@ flowchart TB
 
 1. Binary discovery checks `HERDR_CHATS_REAL_HC`, then `~/.local/bin/hc`, then `~/.local/share/herdr-core/current/Contents/MacOS/herdr-core`, then scans `PATH` while skipping its own directory.
 2. Fast path detects the first non-flag argument in pure shell. Any subcommand other than `send` or `put` (or any call with `HERDR_CHATS_DISABLE=1`) immediately runs `exec "$REAL_HC" "$@"`.
-3. Capture path runs `"$REAL_HC" "$@"` first, preserves its exact exit code and runs `bin/log-hc.mjs` in the foreground only on exit `0` (about 35 ms). It is not detached: Antigravity (`agy`) kills the whole process group when a command exits, which lost every detached log. `HERDR_CHATS_ASYNC=1` opts back into detached logging.
+3. Capture path runs `"$REAL_HC" "$@"` first, preserves its exact exit code and runs the logger in the foreground only on exit `0`. The logger is `log-hc` beside the shim (native, built from `blood/`), or `bin/log-hc.mjs` when that is missing or `HERDR_CHATS_LOGGER=js`. It is not detached: Antigravity (`agy`) kills the whole process group when a command exits, which lost every detached log. `HERDR_CHATS_ASYNC=1` opts back into detached logging.
 4. Symlink resolution uses `readlink` on `$0` so symlinking `~/.local/share/herdr-chats/bin/hc -> <repo>/bin/hc` locates `bin/log-hc.mjs` reliably.
-5. `bin/log-hc.mjs` invokes `realHc get --json` with `HERDR_CHATS_DISABLE=1` and a 1500 ms timeout to resolve sender (`HC_TERMINAL_ID`) and target metadata without re-entering the shim.
+5. The logger invokes `realHc get --json` with `HERDR_CHATS_DISABLE=1` and a 1500 ms timeout to resolve sender (`HC_TERMINAL_ID`) and target metadata without re-entering the shim.
 
 ## Store layout and locking
 
@@ -66,6 +66,14 @@ flowchart TB
 - `index.json`: summary of known participants (`agents`) and thread metadata (`threads` with `count`, `lastAt`, `lastFrom`, `lastPreview`).
 
 Concurrent writers serialize `index.json` updates using an atomic `O_CREAT | O_EXCL` lockfile (`.index.lock`) with 8 ms `Atomics.wait` backoff, an 800 ms wait cap and stale-lock eviction after 5 seconds.
+
+## Native logger
+
+`blood/` is a port of `bin/log-hc.mjs` and the parts of `lib/` it uses. The JS files stay, for the other loggers and as the fallback, so **a change to the store format must be made in both**, and in the Go writer in `nexus` (`internal/adapters/chats_store.go`). `tests/native.test.mjs` fails when the two here drift apart.
+
+- `args`, `terminal`, `bot`, `message`, `index`, `text` and `json` are pure. Only `store` writes files, and only `main` reads the environment and runs `hc`.
+- The lock is the existence of `.index.lock`. Do not swap it for `std.sys.Fs.try_lock_path`, which takes an `flock` on a sentinel file that stays: the other writers would read that file as a held lock.
+- It differs from the JS logger on purpose in four ways. It removes the lock only if it still owns it. It fails instead of replacing an `index.json` that exists but cannot be read. It replaces an `agents` or `threads` that is an array, where JS loses new entries. It sorts accented letters after `z` in thread names, as the Go writer does.
 
 ## Instance isolation
 
@@ -114,8 +122,8 @@ A participant counts as local once something proves it: it was the recipient of 
 
 - A wake receipt means "the plugin delivered this message to that session". Whether the agent acted on it is not known, and messages nobody on this Mac received or read are not in the log at all.
 - A notice names a sender but not its participant ID. Until a tool result teaches the directory that ID, the event stores the name only.
-- If neither `bun` nor `node` is on `PATH`, the shim still succeeds and silently skips logging.
-- If `hc get --json` fails or times out, `log-hc.mjs` falls back to raw terminal addresses so messages are still recorded.
+- If the native logger is missing and neither `bun` nor `node` is on `PATH`, the shim still succeeds and silently skips logging.
+- If `hc get --json` fails or times out, the logger falls back to raw terminal addresses so messages are still recorded.
 - `scripts/install.sh` copies `mod/chats/` with `rsync` (excluding `gpui-kit.d.ts` and `jsconfig.json`) so local SVGs always resolve even on Herdr App builds that do not load SVGs through symlinks.
 
 ## Verification loop

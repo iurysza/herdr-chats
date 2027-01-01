@@ -25,18 +25,18 @@ When a lead agent delegates work to specialist agents over `hc send` and `hc put
 flowchart LR
   Agent["Agent runs hc send / hc put"] --> Shim["bin/hc PATH shim"]
   Shim -->|"exec immediately for other subcommands"| RealHC["Real hc binary"]
-  Shim -->|"on exit 0, foreground"| Logger["bin/log-hc.mjs<br/>hc get --json metadata"]
+  Shim -->|"on exit 0, foreground"| Logger["bin/log-hc (Blood)<br/>hc get --json metadata"]
   Logger --> Store["~/.local/state/herdr-chats/<br/>index.json + threads/*.jsonl"]
   Store -->|"watchFolder"| Mod["mod/chats/main.js<br/>Live 1:1 thread view"]
 ```
 
 - Non-message `hc` commands (`ls`, `get`, `status`, etc.) bypass logging with zero subshells and `exec` straight into the real `hc` binary.
-- Successful `hc send` and `hc put` calls run `bin/log-hc.mjs` (via `bun` or `node`) in the foreground before the shim exits. This adds a short wait to `send` and `put` only. It is not detached because some harnesses, such as Antigravity (`agy`), kill the whole process group when a command exits, which killed a background logger before it wrote anything. Logger failures never change the exit code of `hc`.
+- Successful `hc send` and `hc put` calls run `bin/log-hc`, a native binary, in the foreground before the shim exits. This adds a short wait to `send` and `put` only. It is not detached because some harnesses, such as Antigravity (`agy`), kill the whole process group when a command exits, which killed a background logger before it wrote anything. Logger failures never change the exit code of `hc`; the native logger reports them in one line on stderr. Without the binary, the shim runs `bin/log-hc.mjs` with `bun` or `node`.
 - Participants are scoped by foreground agent process (`address@pid`). Restarting a new agent or dropping back to a plain shell in the same terminal pane never inherits an older agent's chats.
 - `hc put` file transfers within 15 seconds attach directly to the following message from the same sender, and inline local image paths render as clickable thumbnails.
 - Clickable deep links (`herdr-chat://<from>/<to>` or `~/.local/state/herdr-chats/threads/<id>.jsonl`) jump straight to the matching thread through `mod/chats/link.js`.
 
-Environment overrides: `HERDR_CHATS_DISABLE=1` bypasses logging, `HERDR_CHATS_REAL_HC=/path/to/hc` pins the real `hc` binary, `HERDR_CHATS_DIR=/path` moves the store, `HERDR_CHATS_ASYNC=1` opts back into detached logging, and `HERDR_CHATS_SYNC=1` (the old opt-in) still forces synchronous logging.
+Environment overrides: `HERDR_CHATS_DISABLE=1` bypasses logging, `HERDR_CHATS_REAL_HC=/path/to/hc` pins the real `hc` binary, `HERDR_CHATS_DIR=/path` moves the store, `HERDR_CHATS_ASYNC=1` opts back into detached logging, `HERDR_CHATS_SYNC=1` (the old opt-in) still forces synchronous logging, and `HERDR_CHATS_LOGGER=js` uses the JS logger.
 
 ## Two scopes
 
@@ -108,6 +108,17 @@ fi
 
 Open a new shell and confirm `which hc` resolves to `~/.local/share/herdr-chats/bin/hc`.
 
+### Native logger
+
+`bin/log-hc` is built from `blood/` and is not in git. With Blood 0.0.23 installed, build it and link it beside the shim:
+
+```sh
+scripts/build-blood.sh
+ln -sf "$PWD/bin/log-hc" ~/.local/share/herdr-chats/bin/log-hc
+```
+
+`scripts/install.sh` makes the same link when the binary exists. Rebuild after you change `blood/`. To go back to the JS logger, remove the link. `node scripts/bench-logger.mjs` compares the two.
+
 ## Herdr Inbox integration
 
 Herdr Chats runs standalone (`mod.open:chats`) or docked in [Herdr Inbox](https://github.com/iurysza/herdr-inbox)'s right panel. When `~/.config/herdr-app/mods/chats/main.js` is installed, Herdr Inbox's `scripts/update.sh` preserves both the `chats` block inside `panel-body` and `"link_handlers": ["chats"]` in `herdr-t3.json`, and ships the `mod:chats` bindings in `keys.json`.
@@ -155,7 +166,7 @@ Start with the [Herdr Chats knowledge base](./ai-artifacts/_index.md). It define
 
 ## Checks
 
-Run the shim integration suite, pure model assertions, the size scale check, the Herdr App mod check and the vendored file check:
+Build the native logger and run its tests, the shim integration suite, the JS and native parity suite, pure model assertions, the size scale check, the Herdr App mod check and the vendored file check:
 
 ```sh
 scripts/check.sh

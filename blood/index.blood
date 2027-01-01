@@ -1,0 +1,146 @@
+/// `index.json`: who has talked, and one summary per thread.
+/// Entries that a message does not touch keep their exact bytes.
+namespace chatlog.index
+
+priv const PREVIEW: u64 = 140
+
+/// A member to write in place of, or after, the ones already there.
+priv struct Change { key: str, json: std.bytes.Bytes }
+
+/// The index after `m`. `old` is the file's content; corrupt content counts as an empty index.
+pub fn update(old: [u8], m: chatlog.message.Message) -> std.bytes.Bytes {
+    let doc = std.json.Doc.parse_bytes(old) catch {
+        // As in JS, one broken character must not cost the whole index.
+        std.json.Bad { .. } => std.json.Doc.parse(std.text.from_utf8_lossy(old)) catch {
+            std.json.Bad { .. } => std.json.Doc.parse("{}") ?? std.json.Doc.new()
+        }
+    }
+    let root = doc.root()
+    let agents = member(root, "agents")
+    let threads = member(root, "threads")
+
+    let people: Vec<Change> = []
+    let (from, to) = (m.from.id(), m.to.id())
+    if from != "human" && from != to {
+        people.push(Change { key: from.clone(), json: agent(agents, m.from, m.ts) })
+    }
+    people.push(Change { key: to.clone(), json: agent(agents, m.to, m.ts) })
+    let thread = m.thread()
+    let summary = Change { key: thread.clone(), json: summarize(threads, m) }
+
+    let out = std.bytes.Bytes.with_capacity(old.len() + 2048)
+    out.push_byte('{')
+    chatlog.json.int(mut out, "version", 1)
+    chatlog.json.num(mut out, "updatedAt", later(root.get("updatedAt"), m.ts))
+    chatlog.json.key(mut out, "agents")
+    merge(mut out, agents, people)
+    chatlog.json.key(mut out, "threads")
+    merge(mut out, threads, [summary])
+    out.push_byte('}')
+    out
+}
+
+priv fn member(n: std.json.DocNode, name: str) -> Option<std.json.DocNode> from { n } {
+    let .Some(v) = n.get(name) else { return .None }
+    if v.is_object() { .Some(v) } else { .None }
+}
+
+priv fn later(old: Option<std.json.DocNode>, ts: i64) -> f64 {
+    std.num.max(chatlog.json.number(old) ?? 0.0, ts.to_f64())
+}
+
+/// Writes `old` as an object with `changes` applied, keeping its order.
+priv fn merge(mut out: std.bytes.Bytes, old: Option<std.json.DocNode>, changes: [Change]) {
+    let used: Vec<bool> = Vec.filled(changes.len(), false)
+    out.push_byte('{')
+    if old is .Some(o) {
+        let it = o.fields()
+        while (it.next(o) is .Some(f)) {
+            let hit: Option<u64> = .None
+            for i in 0..changes.len() { if f.key_eq(changes[i].key) { hit = .Some(i) } }
+            match hit {
+                .Some(i) => {
+                    if !used[i] { chatlog.json.raw(mut out, changes[i].key, changes[i].json) }
+                    used[i] = true
+                }
+                .None => chatlog.json.raw(mut out, f.key_str(), f.value.raw_bytes())
+            }
+        }
+    }
+    for i in 0..changes.len() { if !used[i] { chatlog.json.raw(mut out, changes[i].key, changes[i].json) } }
+    out.push_byte('}')
+}
+
+/// `v` as JSON, else what the entry had, else null.
+priv fn keep(v: Option<str>, old: Option<std.json.DocNode>, name: str) -> Vec<u8> {
+    if v is .Some(s) && !s.is_empty() { return std.bytes.of_str(std.json.encode(s)) }
+    if old is .Some(o) && chatlog.json.truthy(o.get(name)) && o.get(name) is .Some(p) { return p.raw_bytes().to_vec() }
+    std.bytes.of_str("null")
+}
+
+priv fn agent(agents: Option<std.json.DocNode>, p: chatlog.message.Party, ts: i64) -> std.bytes.Bytes {
+    let old: Option<std.json.DocNode> = .None
+    if agents is .Some(all) { old = member(all, p.id()) }
+    let pid: Option<str> = match p.pid { .Some(n) => .Some("$n"), .None => .None }
+    let had: Option<std.json.DocNode> = .None
+    if old is .Some(o) { had = o.get("turn") }
+    let turn = match p.turn {
+        .Some(t) => {
+            let b = std.bytes.Bytes.new()
+            chatlog.json.num(mut b, "", std.num.max(chatlog.json.number(had) ?? 0.0, t))
+            b.view_of()[3..].to_vec()
+        }
+        .None => match had { .Some(h) => h.raw_bytes().to_vec(), .None => std.bytes.of_str("null") }
+    }
+    let changes: Vec<Change> = []
+    let put = [
+        ("id", std.bytes.of_str(std.json.encode(p.id()))),
+        ("address", std.bytes.of_str(std.json.encode(p.address))),
+        ("fgPid", match pid { .Some(n) => std.bytes.of_str(n), .None => keep(.None, old, "fgPid") }),
+        ("sessionId", keep(p.session, old, "sessionId")),
+        ("name", std.bytes.of_str(std.json.encode(p.name))),
+        ("program", keep(p.program, old, "program")),
+        ("cwd", keep(p.cwd, old, "cwd")),
+        ("turn", turn),
+        ("lastSeen", std.bytes.of_str("$ts")),
+    ]
+    for (k, v) in put {
+        let b = std.bytes.Bytes.new()
+        b.push_bytes(v)
+        changes.push(Change { key: k.clone(), json: b })
+    }
+    let out = std.bytes.Bytes.new()
+    merge(mut out, old, changes)
+    out
+}
+
+priv fn summarize(threads: Option<std.json.DocNode>, m: chatlog.message.Message) -> std.bytes.Bytes {
+    let old: Option<std.json.DocNode> = .None
+    if threads is .Some(all) { old = member(all, m.thread()) }
+    let (a, b) = m.ends()
+    let count: Option<std.json.DocNode> = .None
+    let last: Option<std.json.DocNode> = .None
+    if old is .Some(o) {
+        count = o.get("count")
+        last = o.get("lastAt")
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    chatlog.json.text(mut out, "id", m.thread())
+    chatlog.json.text(mut out, "a", a.id())
+    chatlog.json.text(mut out, "b", b.id())
+    chatlog.json.text(mut out, "aAddress", a.address)
+    chatlog.json.text(mut out, "bAddress", b.address)
+    chatlog.json.num(mut out, "count", (chatlog.json.number(count) ?? 0.0) + 1.0)
+    chatlog.json.num(mut out, "lastAt", later(last, m.ts))
+    chatlog.json.text(mut out, "lastFrom", m.from.id())
+    chatlog.json.text(mut out, "lastTo", m.to.id())
+    chatlog.json.text(mut out, "lastKind", m.kind())
+    match m.attachment {
+        .Some(f) => chatlog.json.text(mut out, "lastPreview", "Attached ${f.name}")
+        .None => chatlog.json.units(mut out, "lastPreview", chatlog.text.preview(m.text, PREVIEW))
+    }
+    chatlog.json.text(mut out, "lastTransport", m.transport())
+    out.push_byte('}')
+    out
+}

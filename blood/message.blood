@@ -1,0 +1,204 @@
+/// One delivered message and the JSON lines the store keeps for it. Field order and nulls match
+/// `lib/store.mjs` and `lib/events.mjs`.
+namespace chatlog.message
+
+priv const MAX_EVENT_TEXT: u64 = 4000
+
+/// One end of a conversation.
+pub struct Party {
+    pub address: str
+    pub pid: Option<i64> = .None
+    pub session: Option<str> = .None
+    pub name: str
+    pub program: Option<str> = .None
+    pub cwd: Option<str> = .None
+    /// `.None` keeps the turn that the index already has.
+    pub turn: Option<f64> = .None
+}
+
+pub struct Attachment { pub path: str, pub name: str, pub size: Option<u64>, pub image: bool }
+
+pub struct Message {
+    pub id: str
+    /// Epoch milliseconds.
+    pub ts: i64
+    pub from: Party
+    pub to: Party
+    /// UTF-16.
+    pub text: Vec<u16>
+    /// Set for `hc put`.
+    pub attachment: Option<Attachment> = .None
+}
+
+/// The address without an `@pid` suffix.
+pub fn bare_address(s: str) -> str {
+    let at = s.find("@") catch { std.NotFound => return s.clone() }
+    s[0..at].clone()
+}
+
+/// `t12@4201`: a new agent in the same terminal is someone else.
+pub fn Party.id(p: Party) -> str {
+    let a = chatlog.text.trim(p.address)
+    if a.is_empty() || a == "human" { return "human" }
+    match p.pid { .Some(n) => "$a@$n", .None => a }
+}
+
+priv fn Party.is_bot(p: Party) -> bool {
+    let s = std.text.lower(chatlog.text.trim(p.program ?? ""))
+    s == "grokbot" || s.starts_with("grokbot:")
+}
+
+pub fn Message.kind(m: Message) -> str { if m.attachment is .Some(_) { "put" } else { "message" } }
+
+pub fn Message.transport(m: Message) -> str { if m.to.is_bot() { "grokbot-webhook" } else { "hc" } }
+
+/// Both ends, in the order that names their thread.
+pub fn Message.ends(m: Message) -> (Party, Party) {
+    if compare_ids(m.from.id(), m.to.id()) is .Greater { (m.to.clone(), m.from.clone()) } else { (m.from.clone(), m.to.clone()) }
+}
+
+pub fn Message.thread(m: Message) -> str {
+    let (a, b) = m.ends()
+    "${safe_id(a.id())}--${safe_id(b.id())}"
+}
+
+/// `id` with each run of characters unfit for a file name as one `_`.
+pub fn safe_id(id: str) -> str {
+    let out = std.text.Builder.with_capacity(id.len())
+    let gap = false
+    for c in chatlog.text.trim(id).chars() {
+        let ok = c < 128 && (chatlog.text.is_alnum(c.to_u8()) || c == 46 || c == 64 || c == 95 || c == 45)
+        if ok { out.push_char(c) } else if !gap { out.push_byte('_') }
+        gap = !ok
+    }
+    out.finish()
+}
+
+/// The space and ASCII punctuation in Unicode root collation order.
+priv const PUNCTUATION: str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$$"
+
+priv fn weight(c: u32) -> i64 {
+    if c < 128 {
+        let at = std.text.find_byte_in(PUNCTUATION, 0, PUNCTUATION.len(), c.to_u8())
+        if at < PUNCTUATION.len() { return at.to_i64() - 64 }
+    }
+    std.text.lower_char(std.text.Char(c)).to_i64()
+}
+
+priv fn scalars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let v: u32 = c
+        out.push(v)
+    }
+    out
+}
+
+/// Orders IDs as `String.localeCompare` does: punctuation, digits, letters, and lowercase first
+/// only to break a tie. Another order would split a conversation into two threads. Accented
+/// letters sort after `z`, as in the Go writer.
+pub fn compare_ids(a: str, b: str) -> std.Ordering {
+    let (x, y) = (scalars(a), scalars(b))
+    let n = std.num.min(x.len(), y.len())
+    for i in 0..n {
+        let (l, r) = (weight(x[i]), weight(y[i]))
+        if l != r { return l.cmp(r) }
+    }
+    if x.len() != y.len() { return x.len().cmp(y.len()) }
+    for i in 0..n { if x[i] != y[i] { return y[i].cmp(x[i]) } }
+    .Equal
+}
+
+priv fn push_attachment(mut out: std.bytes.Bytes, a: Attachment) {
+    chatlog.json.key(mut out, "attachment")
+    out.push_byte('{')
+    chatlog.json.text(mut out, "path", a.path)
+    chatlog.json.text(mut out, "name", a.name)
+    chatlog.json.opt_int(mut out, "size", match a.size { .Some(n) => .Some(n.to_i64()), .None => .None })
+    chatlog.json.raw(mut out, "isImage", if a.image { "true" } else { "false" })
+    out.push_byte('}')
+}
+
+/// The line for `threads/<thread>.jsonl`.
+pub fn Message.record(m: Message) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(m.text.len() + 512)
+    out.push_byte('{')
+    chatlog.json.text(mut out, "id", m.id)
+    chatlog.json.int(mut out, "ts", m.ts)
+    chatlog.json.text(mut out, "from", m.from.id())
+    chatlog.json.text(mut out, "fromAddress", m.from.address)
+    chatlog.json.opt_int(mut out, "fromFgPid", m.from.pid)
+    chatlog.json.text(mut out, "fromName", m.from.name)
+    chatlog.json.opt_text(mut out, "fromProgram", m.from.program)
+    chatlog.json.text(mut out, "to", m.to.id())
+    chatlog.json.text(mut out, "toAddress", m.to.address)
+    chatlog.json.opt_int(mut out, "toFgPid", m.to.pid)
+    chatlog.json.text(mut out, "toName", m.to.name)
+    chatlog.json.opt_text(mut out, "toProgram", m.to.program)
+    chatlog.json.text(mut out, "kind", m.kind())
+    chatlog.json.units(mut out, "text", m.text)
+    match m.attachment {
+        .Some(a) => push_attachment(mut out, a)
+        .None => chatlog.json.raw(mut out, "attachment", "null")
+    }
+    out.push_str("}\n")
+    out
+}
+
+/// Trimmed text, or `.None` when nothing is left.
+priv fn clean(s: str) -> Option<str> {
+    let t = chatlog.text.trim(s)
+    if t.is_empty() { .None } else { .Some(t) }
+}
+
+priv fn push_actor(mut out: std.bytes.Bytes, name: str, p: Party) {
+    chatlog.json.key(mut out, name)
+    out.push_byte('{')
+    chatlog.json.opt_text(mut out, "id", clean(p.id()))
+    chatlog.json.opt_text(mut out, "name", clean(p.name))
+    if clean(p.address) is .Some(v) { chatlog.json.text(mut out, "address", v) }
+    if clean(p.program ?? "") is .Some(v) { chatlog.json.text(mut out, "program", v) }
+    out.push_byte('}')
+}
+
+/// The line for `events/<day>.jsonl`, the log that every transport shares.
+pub fn Message.event(m: Message) -> std.bytes.Bytes {
+    let (from_bot, to_bot) = (m.from.is_bot(), m.to.is_bot())
+    let boundary = if from_bot { "ext->local" } else if to_bot { "local->ext" } else { "local<->local" }
+    let out = std.bytes.Bytes.with_capacity(m.text.len() + 1024)
+    out.push_byte('{')
+    chatlog.json.text(mut out, "id", "${if to_bot { "gb" } else { "hc" }}:${m.id}")
+    chatlog.json.int(mut out, "ts", m.ts)
+    chatlog.json.int(mut out, "observedAt", m.ts)
+    chatlog.json.text(mut out, "transport", m.transport())
+    chatlog.json.text(mut out, "kind", m.kind())
+    chatlog.json.text(mut out, "boundary", boundary)
+    push_actor(mut out, "from", m.from)
+    push_actor(mut out, "to", m.to)
+    chatlog.json.key(mut out, "conversation")
+    out.push_byte('{')
+    chatlog.json.text(mut out, "type", "local")
+    chatlog.json.text(mut out, "id", m.thread())
+    chatlog.json.raw(mut out, "name", "null")
+    out.push_byte('}')
+    chatlog.json.raw(mut out, "remote", "null")
+    // The terminal on this Mac: the sender, unless the sender is the external side.
+    push_local(mut out, if from_bot && !to_bot { m.to.clone() } else { m.from.clone() })
+    chatlog.json.raw(mut out, "receipt", "null")
+    chatlog.json.units(mut out, "text", chatlog.text.clip(m.text, MAX_EVENT_TEXT))
+    if m.attachment is .Some(a) { push_attachment(mut out, a) }
+    out.push_str("}\n")
+    out
+}
+
+priv fn push_local(mut out: std.bytes.Bytes, p: Party) {
+    chatlog.json.key(mut out, "local")
+    out.push_byte('{')
+    chatlog.json.opt_text(mut out, "address", clean(p.address))
+    chatlog.json.opt_int(mut out, "fgPid", p.pid)
+    chatlog.json.opt_text(mut out, "sessionId", clean(p.session ?? ""))
+    chatlog.json.opt_text(mut out, "name", clean(p.name))
+    chatlog.json.opt_text(mut out, "program", clean(p.program ?? ""))
+    chatlog.json.opt_text(mut out, "cwd", clean(p.cwd ?? ""))
+    out.push_byte('}')
+}

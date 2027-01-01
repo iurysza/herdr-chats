@@ -1,0 +1,81 @@
+/// Writes to the store directory that `lib/store.mjs` and the Go writer in `nexus` also write:
+///
+///     threads/<pair>.jsonl    messages between two participants
+///     events/<UTC day>.jsonl  log of every transport
+///     index.json              agents and threads, for the UI
+///     .index.lock             exists while someone writes
+namespace chatlog.store
+
+priv const LOCK_WAIT_NS: u64 = 800000000
+priv const LOCK_POLL_MS: i64 = 8
+priv const LOCK_STALE_NS: i64 = 5000000000
+
+/// Runs while this process owns the lock file, or after it gave up waiting: a message matters
+/// more than an index count. Not `std.sys.Fs.try_lock_path`: that is an `flock` on a file that
+/// stays, and the other writers take the file's existence for the lock.
+pub fn append(dir: str, m: chatlog.message.Message) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/threads")?
+    let lock = take_lock("$dir/.index.lock")
+    defer release("$dir/.index.lock", lock)
+
+    append_line("$dir/threads/${m.thread()}.jsonl", m.record())?
+    // The thread has the message now, so the index must follow even if the event log fails.
+    let logged = try append_event(dir, m)
+    update_index("$dir/index.json", m)?
+    logged?
+}
+
+/// The lock file this process made, or `.None` when it goes ahead without one.
+priv fn take_lock(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let start = std.sys.Clock.now()
+    while (std.sys.Clock.now() - start < LOCK_WAIT_NS) {
+        match try std.sys.Fs.open(path, .CreateNew) {
+            .Ok(fd) => {
+                // Only people read the PID, so the lock holds without it.
+                let _ = try std.sys.Fs.write_all(fd, "${std.sys.Process.pid()}\n")
+                let st = try std.sys.Fs.stat_fd(fd)
+                std.sys.Fs.close_quiet(move fd)
+                return match st { .Ok(s) => s.file_id(), .Err(_) => .None }
+            }
+            .Err(e) => if !(e.kind is .Exists) { return .None }
+        }
+        if is_stale(path) {
+            let _ = try std.sys.Fs.remove(path) // someone else may have removed it first
+        } else {
+            std.sys.Clock.sleep(std.time.millis(LOCK_POLL_MS))
+        }
+    }
+    .None
+}
+
+priv fn is_stale(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    std.sys.Clock.wall().ns - st.modified.ns > LOCK_STALE_NS
+}
+
+/// Removes the lock unless someone broke it as stale and now holds their own.
+priv fn release(path: str, mine: Option<std.sys.FileId>) needs { std.sys.Fs } {
+    let .Some(id) = mine else { return }
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return }
+    if st.file_id() is .Some(now) && now == id { let _ = try std.sys.Fs.remove(path) }
+}
+
+/// One `O_APPEND` write, so lines from writers without the lock cannot mix.
+priv fn append_line(path: str, line: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, line)?
+}
+
+priv fn append_event(dir: str, m: chatlog.message.Message) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/events")?
+    let day = std.time.format_date(std.time.utc(std.time.Timestamp { ns: m.ts * 1000000 }).date)
+    append_line("$dir/events/$day.jsonl", m.event())?
+}
+
+/// Swaps in the new index by rename, so readers never see half a file. An index that exists but
+/// cannot be read is left alone.
+priv fn update_index(path: str, m: chatlog.message.Message) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let old: Vec<u8> = std.sys.Fs.read(path) catch { e => if e.kind is .NotFound { [] } else { fail e } }
+    std.sys.Fs.write_atomic(path, chatlog.index.update(old, m))?
+}

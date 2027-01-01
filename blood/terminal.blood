@@ -1,0 +1,151 @@
+/// A terminal's identity, read from `hc get --json`.
+namespace chatlog.terminal
+
+pub struct Terminal {
+    pub address: str
+    /// The agent in front, or `.None` when the terminal's own root process is.
+    pub pid: Option<i64>
+    pub session: Option<str>
+    pub name: str
+    pub program: Option<str>
+    pub shell: bool
+    pub cwd: Option<str>
+    pub turn: Option<f64>
+}
+
+/// Reads what `hc` printed about `ref`. `.None` when it is not usable JSON.
+pub fn parse(json: str, ref: str) -> Option<Terminal> {
+    let doc = std.json.Doc.parse(json) catch { std.json.Bad { .. } => return .None }
+    let n = doc.root()
+    if n.is_null() { return .None }
+    let pid = agent_pid(n)
+    let program = detect_program(n)
+    let app = inner_truthy(n, "status", "app") || inner_truthy(n, "labels", "pi.session.file")
+    let plain = match program { .Some(p) => is_shell_name(p), .None => true }
+    let cwd = inner_word(n, "foreground", "cwd")
+    if cwd is .None { cwd = chatlog.json.word(n.get("cwd")) }
+    .Some(Terminal {
+        address: chatlog.json.word(n.get("address")) ?? ref.clone(),
+        pid,
+        session: session_of(n),
+        name: display_name(n, ref),
+        shell: n.is_object() && !app && pid is .None && plain,
+        program,
+        cwd,
+        turn: chatlog.json.number(n.get("turn")),
+    })
+}
+
+priv fn inner_truthy(n: std.json.DocNode, outer: str, name: str) -> bool {
+    let .Some(o) = n.get(outer) else { return false }
+    chatlog.json.truthy(o.get(name))
+}
+
+priv fn inner_word(n: std.json.DocNode, outer: str, name: str) -> Option<str> {
+    let .Some(o) = n.get(outer) else { return .None }
+    chatlog.json.word(o.get(name))
+}
+
+priv fn is_shell_name(s: str) -> bool {
+    match s {
+        "zsh" | "bash" | "sh" | "fish" | "nu" | "pwsh" | "dash" | "ksh" | "shell" => true
+        _ => false
+    }
+}
+
+priv fn agent_pid(n: std.json.DocNode) -> Option<i64> {
+    let .Some(fg) = n.get("foreground") else { return .None }
+    let .Some(front) = chatlog.json.number(fg.get("pid")) else { return .None }
+    if front <= 0.0 || std.f64.floor(front) != front { return .None }
+    if chatlog.json.number(n.get("pid")) is .Some(root) && root == front { return .None }
+    .Some(front.to_i64())
+}
+
+priv fn session_of(n: std.json.DocNode) -> Option<str> {
+    let .Some(labels) = n.get("labels") else { return .None }
+    for k in ["pi.session.file", "pi.session", "agy.session", "antigravity.session", "claude.session", "codex.session"] {
+        let v = chatlog.json.trimmed(labels, k)
+        if !v.is_empty() { return .Some(v) }
+    }
+    .None
+}
+
+/// The last component of `path`, without trailing slashes.
+pub fn base_name(path: str) -> str {
+    let end = path.len()
+    while (end > 0 && path.byte(end - 1) == '/') { end -= 1 }
+    let start = end
+    while (start > 0 && path.byte(start - 1) != '/') { start -= 1 }
+    path[start..end].clone()
+}
+
+priv fn detect_program(n: std.json.DocNode) -> Option<str> {
+    let found = inner_word(n, "status", "app")
+    if found is .None && inner_truthy(n, "labels", "pi.session.file") { found = .Some("pi") }
+    if found is .None { found = inner_word(n, "foreground", "name") }
+    if found is .None && n.get("argv") is .Some(argv) && argv.is_array() {
+        if chatlog.json.word(argv.at(0)) is .Some(a) { found = .Some(base_name(a)) }
+    }
+    let .Some(name) = found else { return .None }
+    if name.is_empty() { return .None }
+    let low = std.text.lower(name)
+    if low.contains("claude") { return .Some("claude") }
+    if low.contains("codex") { return .Some("codex") }
+    if low.contains("antigravity") { return .Some("agy") }
+    if low.contains("cursor") { return .Some("cursor") }
+    if low.contains("opencode") { return .Some("opencode") }
+    .Some(low)
+}
+
+/// The name people know a terminal by. A project title wins. A subagent goes by its own name,
+/// because its `where` label names the tab of its parent.
+priv fn display_name(n: std.json.DocNode, ref: str) -> str {
+    let address = chatlog.json.word(n.get("address")) ?? ref.clone()
+    let name = chatlog.json.trimmed(n, "name")
+    let tail = ""
+    let child = chatlog.json.truthy(n.get("parent"))
+    if n.get("labels") is .Some(labels) {
+        for k in ["proj.title", "project.title"] {
+            let title = chatlog.json.trimmed(labels, k)
+            if !title.is_empty() { return title }
+        }
+        child = child || chatlog.json.truthy(labels.get("parent"))
+        if labels.get("project.role") is .Some(role) && (role.as_str() ?? "") == "worker" { child = true }
+        for part in chatlog.json.trimmed(labels, "where").split(" / ") {
+            let p = chatlog.text.trim(part)
+            if !p.is_empty() { tail = p }
+        }
+    }
+    let named = is_name(name) && name != (chatlog.json.word(n.get("address")) ?? "")
+    if child { return if named { slug_label(name) } else { address } }
+    if named && (name.contains("-") || name.contains("_") || tail.is_empty()) { return name }
+    if !tail.is_empty() { return tail }
+    let title = chatlog.json.trimmed(n, "title")
+    if !title.is_empty() { return title }
+    address
+}
+
+/// Tab numbers and blanks are not names.
+priv fn is_name(s: str) -> bool {
+    for i in 0..s.len() { if !chatlog.text.is_digit(s.byte(i)) { return true } }
+    false
+}
+
+/// `chat-ui-polish` -> `Chat UI Polish`. Names with capitals or spaces stay as they are.
+pub fn slug_label(s: str) -> str {
+    if chatlog.text.has_upper(s) { return s.clone() }
+    for c in s.chars() { if chatlog.text.is_space(c) { return s.clone() } }
+    let parts: Vec<str> = []
+    for p in s.replace("_", "-").split("-") { if !p.is_empty() { parts.push(slug_word(p)) } }
+    if parts.len() <= 1 { slug_word(s) } else { std.text.join(parts, " ") }
+}
+
+priv fn slug_word(w: str) -> str {
+    match std.text.lower(w) {
+        "ui" => "UI", "ux" => "UX", "api" => "API", "cli" => "CLI", "id" => "ID", "pr" => "PR",
+        "db" => "DB", "mcp" => "MCP", "qa" => "QA", "oom" => "OOM", "hc" => "hc", "pi" => "Pi",
+        "ios" => "iOS", "macos" => "macOS", "ssh" => "SSH", "url" => "URL", "json" => "JSON",
+        "css" => "CSS", "html" => "HTML", "svg" => "SVG", "sdk" => "SDK", "ci" => "CI",
+        _ => chatlog.text.capital(w),
+    }
+}

@@ -1,0 +1,42 @@
+/// The `hc` command line, as far as logging needs it.
+namespace chatlog.args
+
+pub enum Sent {
+    Message { target: str, text: str },
+    Put { target: str, file: str },
+}
+
+/// Reads the arguments after `hc`. `.None` means there is nothing to log.
+pub fn parse(argv: [str]) -> Option<Sent> {
+    let i: u64 = 0
+    while (i < argv.len() && argv[i].starts_with("-")) {
+        match argv[i] {
+            "-h" | "--help" | "-V" | "--version" => return .None
+            _ => i += 1
+        }
+    }
+    if i == argv.len() { return .None }
+    let put = argv[i] == "put"
+    if !put && argv[i] != "send" { return .None }
+    i += 1
+
+    let pos: Vec<str> = []
+    let literal = false
+    while (i < argv.len()) {
+        let a = argv[i].clone()
+        i += 1
+        if literal || !a.starts_with("-") {
+            pos.push(a)
+        } else if a == "--" {
+            literal = true
+        } else if a == "-h" || a == "--help" {
+            return .None
+        } else if a == "--if" || a == "--timeout" {
+            i += 1
+        }
+    }
+    if pos.len() < 2 { return .None }
+    let target = pos[0].clone()
+    if put { return .Some(.Put { target, file: pos[1].clone() }) }
+    .Some(.Message { target, text: std.text.join(pos.slice(1, pos.len()), " ") })
+}

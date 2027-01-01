@@ -1,0 +1,45 @@
+/// The pure parts. `tests/native.test.mjs` compares whole runs with the JS logger.
+namespace chatlog.tests
+
+test "arguments: flags, literal dashes and help" {
+    assert chatlog.args.parse(["send", "t1", "a", "--if", "idle", "b"]) is .Some(.Message { target, text }) && target == "t1" && text == "a b"
+    assert chatlog.args.parse(["--json", "send", "t1", "--", "--help"]) is .Some(.Message { text, .. }) && text == "--help"
+    assert chatlog.args.parse(["put", "t1", "a b.png"]) is .Some(.Put { file, .. }) && file == "a b.png"
+    assert chatlog.args.parse(["send", "--help"]) is .None
+    assert chatlog.args.parse(["send", "t1"]) is .None
+    assert chatlog.args.parse([]) is .None
+}
+
+test "text is cut and quoted by UTF-16 unit" {
+    let u = chatlog.text.clip(chatlog.text.units("ab😀cd"), 4)
+    let out = std.bytes.Bytes.new()
+    chatlog.json.units(mut out, "t", u)
+    assert out.to_str()? == "\"t\":\"ab\\ud83d…\""
+    assert std.utf16.utf16_to_utf8_lossy(chatlog.text.preview(chatlog.text.units("  a \n\t b "), 140)) == "a b"
+}
+
+test "IDs sort like localeCompare" {
+    let sorted = ["hal", "HAL", "hal@2", "t12", "t12@4", "T12@4", "t1a@3", "t2@1"]
+    for i in 1..sorted.len() { assert chatlog.message.compare_ids(sorted[i - 1], sorted[i]) is .Less }
+    assert chatlog.message.safe_id("vps/t3 ä") == "vps_t3_"
+}
+
+test "slugs become labels" {
+    assert chatlog.terminal.slug_label("chat-ui_polish") == "Chat UI Polish"
+    assert chatlog.terminal.slug_label("MyName-x") == "MyName-x"
+}
+
+test "bots come from tags, local senders do not" {
+    assert chatlog.bot.parse("[from hal task:7] go") is .Some(t) && t.bot.address == "hal" && t.text() == "[7] go"
+    assert chatlog.bot.parse("[from lead task:7] go") is .None
+    assert chatlog.bot.parse("[lead:beta task 7] go") is .None
+    assert chatlog.bot.resolve("grokbot/deep-seek").address == "deepseek"
+}
+
+test "an index update leaves other entries as they were" {
+    let p = chatlog.message.Party { address: "t1", name: "A" }
+    let m = chatlog.message.Message { id: "m", ts: 5, from: p, to: chatlog.message.Party { address: "t2", name: "B" }, text: chatlog.text.units("hi") }
+    let out = chatlog.index.update(std.bytes.of_str("{\"agents\":{\"x\":{\"k\": 1.50}},\"updatedAt\":9}"), m).to_str()?
+    assert out.starts_with("{\"version\":1,\"updatedAt\":9,\"agents\":{\"x\":{\"k\": 1.50},\"t1\":{")
+    assert out.contains("\"t1--t2\":{\"id\":\"t1--t2\",\"a\":\"t1\",\"b\":\"t2\"")
+}

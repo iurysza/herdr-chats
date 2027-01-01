@@ -1,0 +1,154 @@
+/// Messages from external bots (Grok Bot, HAL, Seek Deep), which reach `hc send` as tagged text.
+namespace chatlog.bot
+
+pub struct Bot { pub address: str, pub name: str, pub program: str }
+
+pub struct Tagged { pub bot: Bot, pub task: str, pub body: str }
+
+/// The text to log, led by its task when it has one.
+pub fn Tagged.text(t: Tagged) -> str {
+    if t.task.is_empty() { t.body.clone() } else { "[${t.task}] ${t.body}" }
+}
+
+/// Reads `[hal task jh1] body`, `[hal note s2] body`, `[from hal task:tsk_1] body` and
+/// `[fyi from hal] body`. `.None` when `raw` is not from an external bot.
+pub fn parse(raw: str) -> Option<Tagged> {
+    let s = chatlog.text.trim(raw)
+    if !s.starts_with("[") { return .None }
+    let close = s.find("]") catch { std.NotFound => return .None }
+    let tag = s[1..close].clone()
+    let body = chatlog.text.trim(s[close + 1..])
+
+    let name_end: u64 = 0
+    while (name_end < tag.len() && is_tag_byte(tag.byte(name_end))) { name_end += 1 }
+    if name_end >= 1 && name_end <= 32 && chatlog.text.is_alnum(tag.byte(0)) {
+        if after_space(tag[name_end..]) is .Some(rest) {
+            let kind = std.text.ascii_lower_str(rest)
+            if kind.starts_with("task") || kind.starts_with("note") {
+                let id = rest[4..].clone()
+                // A space and at least one more character, or this is not a task tag.
+                if starts_with_space(id) && id.len() > id.decode_char(0).len {
+                    let task = chatlog.text.trim(id)
+                    if task.is_empty() || body.is_empty() { return .None }
+                    let .Some(bot) = named(tag[0..name_end]) else { return .None }
+                    return .Some(Tagged { bot, task, body })
+                }
+            }
+        }
+    }
+    parse_tell(tag, body)
+}
+
+/// The tag `nexus tell` writes: `[from <sender> task:<id> card:<id>]`, led by `fyi` for a note.
+priv fn parse_tell(tag: str, body: str) -> Option<Tagged> {
+    let rest = tag.clone()
+    if std.text.ascii_lower_str(rest).starts_with("fyi") {
+        let .Some(r) = after_space(rest[3..]) else { return .None }
+        rest = r
+    }
+    if !std.text.ascii_lower_str(rest).starts_with("from") { return .None }
+    let .Some(from) = after_space(rest[4..]) else { return .None }
+    if from.contains("\n") || body.is_empty() { return .None }
+
+    let sender: Vec<str> = []
+    let task = ""
+    let fields = false
+    for t in chatlog.text.words(from) {
+        let low = std.text.ascii_lower_str(t)
+        for f in ["task:", "card:", "project:", "channel:", "status:"] { if low.starts_with(f) { fields = true } }
+        if !fields { sender.push(t.clone()) }
+        if task.is_empty() && low.starts_with("task:") { task = t[5..].clone() }
+    }
+    let name = std.text.join(sender, " ")
+    if !is_safe(scoped(name) ?? name.clone()) || is_local_sender(name) { return .None }
+    // Several words are prose ("[from the meeting]") unless they spell a bot we know.
+    if sender.len() > 1 && known(std.text.ascii_lower_str(std.text.join(sender, "-"))) is .None { return .None }
+    let .Some(bot) = named(name) else { return .None }
+    .Some(Tagged { bot, task, body: body.clone() })
+}
+
+priv fn starts_with_space(s: str) -> bool { !s.is_empty() && chatlog.text.is_space(s.decode_char(0).c) }
+
+/// `s` without its leading white space, which must be there.
+priv fn after_space(s: str) -> Option<str> {
+    if !starts_with_space(s) { return .None }
+    let at: u64 = 0
+    while (at < s.len()) {
+        let d = s.decode_char(at)
+        if !chatlog.text.is_space(d.c) { break }
+        at += d.len
+    }
+    .Some(s[at..].clone())
+}
+
+priv fn is_tag_byte(b: u8) -> bool {
+    chatlog.text.is_alnum(b) || b == '_' || b == '.' || b == ':' || b == '/' || b == '-'
+}
+
+/// `hal` for `grokbot/hal` or `grokbot:hal`.
+priv fn scoped(s: str) -> Option<str> {
+    if s.len() < 9 || !std.text.ascii_lower_str(s).starts_with("grokbot") { return .None }
+    if s.byte(7) != '/' && s.byte(7) != ':' { return .None }
+    .Some(s[8..].clone())
+}
+
+/// A label fit for display: 1 to 32 letters, digits, spaces, `_`, `.` or `-`.
+priv fn is_safe(s: str) -> bool {
+    if s.is_empty() || s.len() > 32 || !chatlog.text.is_alnum(s.byte(0)) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !chatlog.text.is_alnum(b) && b != ' ' && b != '_' && b != '.' && b != '-' { return false }
+    }
+    true
+}
+
+/// Leads, Chief channels, tools and terminals are local, not external bots.
+priv fn is_local_sender(name: str) -> bool {
+    let s = std.text.ascii_lower_str(name)
+    match s {
+        "lead" | "chief" | "moshi" | "hc" | "human" | "proj" => return true
+        _ => ()
+    }
+    if s.len() < 2 || s.byte(0) != 't' || !chatlog.text.is_digit(s.byte(1)) { return false }
+    for i in 2..s.len() { if !chatlog.text.is_alnum(s.byte(i)) { return false } }
+    true
+}
+
+priv fn known(slug: str) -> Option<str> {
+    match slug {
+        "grokbot" => .Some("Grok Bot")
+        "hal" => .Some("HAL")
+        "seek-deep" | "seekdeep" => .Some("Seek Deep")
+        "deepseek" | "deep-seek" => .Some("DeepSeek")
+        "wingman" => .Some("Wingman")
+        _ => .None
+    }
+}
+
+/// The bot a tag names. A scoped name such as `lead:beta` is not a bot's.
+priv fn named(tag: str) -> Option<Bot> {
+    if scoped(tag) is .None && (tag.contains("/") || tag.contains(":")) { return .None }
+    .Some(resolve(tag))
+}
+
+/// The bot for a label such as `HAL`, `Seek Deep` or `grokbot/hal`; Grok Bot when it names none.
+pub fn resolve(raw: str) -> Bot {
+    let label = std.text.join(chatlog.text.words(raw), " ")
+    let clean = chatlog.text.trim(scoped(label) ?? label)
+    let generic = Bot { address: "grokbot", name: "Grok Bot", program: "grokbot" }
+    if !is_safe(clean) { return generic }
+    let parts: Vec<str> = []
+    let low = std.text.ascii_lower_str(clean)
+    for p in low.replace(" ", "-").replace("_", "-").replace(".", "-").split("-") { if !p.is_empty() { parts.push(p.clone()) } }
+    let slug = std.text.join(parts, "-")
+    match slug {
+        "" | "grokbot" | "grok-bot" | "human" | "grokbot-bridge" => return generic
+        _ => ()
+    }
+    let name = match known(slug) {
+        .Some(n) => n
+        .None => if chatlog.text.has_upper(clean) { clean } else { std.text.join(parts.map { p => chatlog.text.capital(p) }, " ") }
+    }
+    let address = match slug { "seekdeep" => "seek-deep", "deep-seek" => "deepseek", _ => slug }
+    Bot { program: "grokbot:$address", name, address }
+}

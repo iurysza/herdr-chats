@@ -1,0 +1,2 @@
+/// `log-hc`: records a delivered `hc send` or `hc put` in the Herdr Chats store.
+Package { name: "chatlog", entry: "chatlog.main.main" }

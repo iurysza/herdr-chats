@@ -12,6 +12,8 @@ ln -sf "$ROOT/bin/hc" "$SHIM_DIR/hc"
 for f in log-hc.mjs log-chat.mjs log-grokbot.mjs log-talkto.mjs; do
   ln -sf "$ROOT/bin/$f" "$SHIM_DIR/$f"
 done
+# The native logger, when scripts/build-blood.sh has built it. Without it the shim runs log-hc.mjs.
+if [ -x "$ROOT/bin/log-hc" ]; then ln -sf "$ROOT/bin/log-hc" "$SHIM_DIR/log-hc"; else rm -f "$SHIM_DIR/log-hc"; fi
 rsync -a --delete --exclude gpui-kit.d.ts --exclude jsconfig.json "$ROOT/mod/chats/" "$APP_HOME/mods/chats/"
 
 herdr-app check "$APP_HOME/mods/chats"
