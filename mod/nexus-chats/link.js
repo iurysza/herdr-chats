@@ -7,6 +7,7 @@ import { JUMP_KEY, parseChatLink } from "./model.js";
  */
 export function handleLink(click) {
   const parsed = parseChatLink(click?.link);
+
   if (!parsed) return "pass";
 
   const now = Date.now();
@@ -20,5 +21,6 @@ export function handleLink(click) {
   });
 
   run("nexus-tabs.chats-open", {});
+
   return "handled";
 }

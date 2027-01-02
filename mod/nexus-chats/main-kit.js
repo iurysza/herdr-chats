@@ -27,11 +27,14 @@ export const sh = (script, args = []) => exec("sh", ["-c", script, "sh", ...args
 export function alpha(hex, a) {
   if (typeof hex !== "string") return "#ffffff18";
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(hex.trim());
+
   if (!m) return hex;
   const full = m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1];
   const own = full.length === 8 ? parseInt(full.slice(6), 16) : 255;
   const share = parseInt(a, 16);
+
   if (!Number.isFinite(share)) return hex;
+
   return `#${full.slice(0, 6)}${Math.round((own * share) / 255).toString(16).padStart(2, "0")}`;
 }
 
@@ -40,9 +43,11 @@ export const withMono = (font, el) => el.font_family(font);
 export function programBadge(t, font, programKey, programObj, size = 18, radius = RADIUS.sm) {
   if (programObj?.icon) {
     const iconSize = size >= 24 ? size - 8 : size >= 20 ? size - 6 : size - 2;
+
     const icon = programObj.tint
       ? svg(programObj.icon).size(iconSize).text_color(t.muted)
       : image(programObj.icon).size(iconSize);
+
     return h_flex()
       .size(size)
       .flex_none()
@@ -54,7 +59,9 @@ export function programBadge(t, font, programKey, programObj, size = 18, radius 
       .border_color(alpha(t.foreground, "14"))
       .child(icon);
   }
+
   const botIcon = botIconFor(programKey, MOD);
+
   if (botIcon) {
     return h_flex()
       .size(size)
@@ -67,9 +74,11 @@ export function programBadge(t, font, programKey, programObj, size = 18, radius 
       .border_color(alpha(t.foreground, "16"))
       .child(image(botIcon).size(size));
   }
+
   const g = harnessGlyph(programKey);
   const toneColor = t[g.tone] ?? t.muted;
   const textSize = size <= 20 ? TEXT.micro : size <= 24 ? TEXT.label : TEXT.body;
+
   return h_flex()
     .size(size)
     .flex_none()
@@ -87,38 +96,48 @@ export const KIT = { MOD, alpha, withMono, programBadge, stop, withFocusRing };
 
 export function isSyntheticPutMessage(m, atts) {
   if (!atts.length) return false;
+
   if (m.kind === "put") return true;
+
   if (atts.length === 1 && atts[0]?.name && typeof m.text === "string" && m.text.trim() === `Sent file ${atts[0].name}`) {
     return true;
   }
+
   return false;
 }
 
 export function extractSessionLabel(labels) {
   if (!labels || typeof labels !== "object") return null;
+
   for (const k of ["pi.session.file", "pi.session", "agy.session", "antigravity.session", "claude.session", "codex.session"]) {
     if (typeof labels[k] === "string" && labels[k].trim()) return labels[k].trim();
   }
+
   return null;
 }
 
 export function liveTerminalMap(fgPids) {
   const map = new Map();
+
   for (const term of terminals() ?? []) {
     if (!term?.address) continue;
     const probedPid = fgPids?.has(term.address) ? fgPids.get(term.address) : undefined;
     const isShell = Boolean(term.program?.shell) || probedPid === 0;
     const isAgent = !isShell && Boolean(term.status || term.program?.agent);
     const labels = term.labels && typeof term.labels === "object" ? term.labels : null;
+
     const projTitle =
       (typeof labels?.["proj.title"] === "string" && labels["proj.title"].trim()) ||
       (typeof labels?.["project.title"] === "string" && labels["project.title"].trim()) ||
       null;
+
     const isSubagent = Boolean(term.parent || labels?.parent || labels?.["project.role"] === "worker");
     const rawName = typeof term.name === "string" ? term.name.trim() : null;
+
     const subName = isSubagent && rawName && !/^\d+$/.test(rawName) && rawName !== term.address
       ? formatSlugLabel(rawName)
       : null;
+
     map.set(term.address, {
       address: term.address,
       name: projTitle || subName || term.name || term.title || term.address,
@@ -138,6 +157,7 @@ export function liveTerminalMap(fgPids) {
       program: term.program || null,
     });
   }
+
   for (const a of agents() ?? []) {
     if (!a?.address) continue;
     const prev = map.get(a.address) || {};
@@ -157,5 +177,6 @@ export function liveTerminalMap(fgPids) {
       program: a.program || prev.program || null,
     });
   }
+
   return map;
 }

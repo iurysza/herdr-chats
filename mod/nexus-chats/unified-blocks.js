@@ -15,6 +15,7 @@ const CLEAR = "#00000000";
 /** The topic of a message that carries a `[topic]` prefix, above its body. */
 export function structuredHeaderStrip(t, parsed) {
   if (!parsed?.structured || !parsed.tag) return null;
+
   return div().w_full().mb(4).truncate().text_size(TEXT.label).text_color(t.dim).child(parsed.tag);
 }
 
@@ -35,6 +36,7 @@ export const messageFill = (t, K, outgoing, selected) =>
 /** Who and when, over the first message of a run from one sender. */
 export function messageMeta(t, name, ts, urgent = false) {
   const clock = formatClock(ts);
+
   return h_flex()
     .max_w_full()
     .px(8)
@@ -70,7 +72,9 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
     if (!mentionHighlight || !content.includes("@")) {
       return base(div()).child(content);
     }
+
     const mBlocks = mentionBlocks(content, selfNames);
+
     return v_flex()
       .when(flex1, (x) => x.flex_1().min_w(0))
       .when(!flex1, (x) => x.w_full())
@@ -87,7 +91,9 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
               .text_color(color)
               .child(b.text);
           }
+
           const words = [];
+
           for (const part of b.parts) {
             const el = div()
               .flex_none()
@@ -97,9 +103,11 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
               .when(!part.mention && semibold, (x) => x.font_semibold())
               .text_color(part.mention ? (part.self ? mine : other) : color)
               .child(part.text);
+
             if (part.glue && words.length) words[words.length - 1].push(el);
             else words.push([el]);
           }
+
           return h_flex()
             .w_full()
             .flex_wrap()
@@ -116,6 +124,7 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
         .when(idx > 0, (el) => el.mt(4))
         .child(renderText(block.text, { size: TEXT.title, lineHeight: "21px", color: t.foreground, semibold: true }));
     }
+
     if (block.kind === "bullets") {
       return v_flex()
         .w_full()
@@ -140,6 +149,7 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
           ),
         );
     }
+
     if (block.kind === "ordered") {
       return v_flex()
         .w_full()
@@ -169,10 +179,12 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
           ),
         );
     }
+
     return renderText(block.text, { size: TEXT.title, lineHeight: "21px", color: t.foreground });
   };
 
   const toggleId = expandKey ? `chats-expand-${expandKey.replace(/[^a-zA-Z0-9_-]/g, "_")}` : null;
+
   return v_flex()
     .w_full()
     .gap(10)
@@ -189,6 +201,7 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); view.toggleExpandMessage(expandKey, cx); })
         .child(expanded ? "Show less" : "Show more");
+
       return el.child(
         K.stop(view, t, toggleId, expandEl, RADIUS.sm, {
           act: (cx) => {

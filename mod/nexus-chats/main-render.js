@@ -28,6 +28,7 @@ export function renderChatsRoot(view, cx) {
   const overlay = Boolean(props()?.overlay);
   view.stopScrollIndex = new Map();
   beginStops(view);
+
   if (view.panelFocused != null && view.panelFocused !== view.lastPanelFocused) {
     view.lastPanelFocused = view.panelFocused;
     view.kbFocus = true;
@@ -35,6 +36,7 @@ export function renderChatsRoot(view, cx) {
 
   if (!checking()) {
     const changed = view.applyFocusAndJump();
+
     if (changed && !view.lastRawIdx && !view.reloadingIdx) {
       cx.spawn((acx) => view.reloadIndex(acx, false));
     }
@@ -43,9 +45,11 @@ export function renderChatsRoot(view, cx) {
   const snap = checking()
     ? { live: { live: new Map(), key: "" }, seen: { seen: {}, key: "" } }
     : { live: view.liveSnapshot(), seen: view.seenSnapshot() };
+
   const shown = view.shownView(snap);
   const { live, scope, computer, sections, openThread, showPeerList, activePeer, shownThreadId } = shown;
   const myLive = view.lastAgent ? live.get(view.lastAgent) : null;
+
   if (!checking() && view.lastAgent && myLive?.isAgent) {
     view.probeFgPid(view.lastAgent, cx, false);
   }
@@ -65,24 +69,31 @@ export function renderChatsRoot(view, cx) {
 
   // My Computer: the list, or the thread opened from it.
   let cursorJump = null;
+
   if (computer) {
     const flat = flattenSections(sections, view.localOpen);
+
     if (!flat.some((r) => r.threadId === view.cursorId)) view.cursorId = flat[0]?.threadId ?? null;
     const cursorRow = flat.find((r) => r.threadId === view.cursorId) || null;
+
     const cursorAddr = cursorRow
       ? (cursorRow.kind === "local"
         ? (cursorRow.external || cursorRow.peer?.exited ? null : cursorRow.peer?.peerAddress || null)
         : (cursorRow.wake?.address || cursorRow.via))
       : null;
+
     cursorJump = cursorAddr && live.has(cursorAddr) ? cursorAddr : null;
+
     // The thread is gone (index rewritten, or its last live side exited): fall back to the list.
     if (view.openId && !openRow && view.lastRawIdx) view.openId = null;
   }
+
   const remoteOpen = Boolean(openRow && openRow.kind !== "local");
   const localOpen = Boolean(openRow && openRow.kind === "local");
 
   if (!computer && showPeerList) {
     const flatPeers = view.visiblePeers(peers);
+
     if (!flatPeers.some((p) => p.threadId === view.peerCursorId)) view.peerCursorId = flatPeers[0]?.threadId ?? null;
     const cursorPeer = flatPeers.find((p) => p.threadId === view.peerCursorId) || null;
     cursorJump = cursorPeer && !cursorPeer.exited && !cursorPeer.external && live.has(cursorPeer.peerAddress)
@@ -128,9 +139,11 @@ export function renderChatsRoot(view, cx) {
   };
 
   if (view.inspecting && (messages.length === 0 || mode === "list" || (mode === "peers" && showPeerList))) view.inspecting = false;
+
   const inspected = view.inspecting
     ? (messages.find((m) => m.id === view.selMsgId) || messages[messages.length - 1])
     : null;
+
   const inspectedThread = inspected ? (view.index?.threads?.[shownThreadId] || null) : null;
 
   if (inThread && view.pendingScrollEnd && messages.length > 0) {
@@ -223,6 +236,7 @@ export function renderChatsRoot(view, cx) {
     // My Computer: list view.
     .when(!initialLoading && mode === "list", (el) => {
       const any = sections.channels.length + sections.remote.length + sections.local.length > 0;
+
       return el
         .child(any ? U.computerList(view, t, font, KIT, sections, view.localOpen) : U.computerEmpty(t, KIT));
     })
@@ -273,6 +287,8 @@ export function renderChatsRoot(view, cx) {
               : view.renderMessages(t, font, openRow.me, openRow.peer),
         ),
     );
+
   reclaimStops(view);
+
   return tree;
 }

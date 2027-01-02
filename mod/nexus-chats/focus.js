@@ -22,6 +22,7 @@ export function stopsInit(view, cx, { keyboard = false } = {}) {
 /** Mark the start of a render pass so unused handles from unmounted views can be reclaimed. */
 export function beginStops(view) {
   const s = view?.fs;
+
   if (!s) return;
   s.used.clear();
   s.misses = 0;
@@ -30,10 +31,13 @@ export function beginStops(view) {
 /** Return handles for unmounted stops back to the free pool so long sessions never exhaust handles. */
 export function reclaimStops(view) {
   const s = view?.fs;
+
   if (!s) return;
+
   for (const [id, h] of s.handles) {
     if (s.used.has(id) || h?.is_focused?.()) continue;
     s.handles.delete(id);
+
     if (s.own.has(h)) s.free.push(h);
   }
 }
@@ -41,10 +45,13 @@ export function reclaimStops(view) {
 /** Release all pooled focus handles in close(). */
 export function stopsEnd(view) {
   const s = view?.fs;
+
   if (!s) return;
+
   for (const h of s.own) {
     try { h?.release?.(); } catch { /* ignore */ }
   }
+
   s.handles.clear();
   s.free.length = 0;
   s.own.clear();
@@ -53,47 +60,59 @@ export function stopsEnd(view) {
 /** Top up the handle pool outside render() (e.g. from key handlers) when long lists grow. */
 export function topUpStops(view, cx) {
   const s = view?.fs;
+
   if (!s || typeof cx?.focus_handle !== "function") return;
   const need = Math.max(LOW_WATER, s.misses + LOW_WATER);
+
   while (s.free.length < need) {
     const h = cx.focus_handle();
     s.own.add(h);
     s.free.push(h);
   }
+
   s.misses = 0;
 }
 
 /** Get or claim a stable focus handle for `id`. Returns null if the pool is exhausted. */
 export function handleOf(view, id) {
   const s = view?.fs;
+
   if (!s || !id) return null;
   s.used.add(id);
   let h = s.handles.get(id);
+
   if (!h && s.free.length) {
     h = s.free.pop();
     s.handles.set(id, h);
   }
+
   if (!h) s.misses++;
+
   return h ?? null;
 }
 
 /** The id of the stop that currently holds keyboard focus, or null. */
 export function onStop(view) {
   const s = view?.fs;
+
   if (!s) return null;
+
   for (const [id, h] of s.handles) {
     if (h?.is_focused?.()) return id;
   }
+
   return null;
 }
 
 /** Move keyboard focus to a named stop and turn on visible focus rings. */
 export function focusStop(view, id, cx) {
   const h = handleOf(view, id);
+
   if (!h) return false;
   view.kbFocus = true;
   h.focus();
   cx?.notify?.();
+
   return true;
 }
 
@@ -121,12 +140,17 @@ export function withFocusRing(el, t, radius = RADIUS.md) {
  */
 export function stop(view, t, id, el, radius = RADIUS.md, { act, keyDown, role, label, selected } = {}) {
   let out = el;
+
   if (role) out = out.role(role);
+
   if (label) out = out.accessibility_label(label);
+
   if (typeof selected === "boolean") out = out.aria_selected(selected);
   const h = handleOf(view, id);
+
   if (!h) return out;
   const focused = Boolean(view.kbFocus && h.is_focused?.());
+
   return out
     .track_focus(h)
     .tab_index(0)
@@ -134,11 +158,15 @@ export function stop(view, t, id, el, radius = RADIUS.md, { act, keyDown, role, 
       e.on_key_down((ev, cx) => {
         // Ignore keys bubbling up from a nested focusable control.
         if (!h.is_focused?.()) return;
+
         if (keyDown && keyDown(ev, cx)) {
           cx.stop_propagation();
+
           return;
         }
+
         const k = String(ev.key || "").toLowerCase();
+
         if (act && (k === "enter" || k === "space") && !ev.modifiers?.platform && !ev.modifiers?.control && !ev.modifiers?.alt) {
           view.kbFocus = true;
           cx.stop_propagation();

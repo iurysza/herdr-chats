@@ -23,42 +23,54 @@ export function uiSurface({ mod, read, born = () => "" }) {
 
   const snap = (req, cx) => {
     let body;
+
     try {
       const { elements, ...rest } = read(cx);
       body = { ...rest, elements: elements.map(({ key, role, label, value = null, count, detail, cut, selected, act, fill }) =>
         ({ key, role, label, value, count, detail, cut: cut || undefined, selected: selected || undefined, can: act ? "act" : fill ? "fill" : undefined, rev: revOf({ role, label, value }) })) };
     } catch (e) { body = { error: String(e?.message ?? e), elements: [] }; }
+
     return create(`${req.dir}/${mount}.json`, JSON.stringify({ v: 1, mod, mount, born: String(born()), ...body }));
   };
 
   const act = async (req, cx) => {
     if (req.mount !== mount) return create(`${req.dir}/${mount}.no`, "");
+
     // One file, one creator: the caller creates it too when it gives up, so a request is either done here or never.
     if (!(await create(`${req.dir}/claim`, mount))) return;
     const say = (r) => create(`${req.dir}/reply.json`, JSON.stringify(r));
     const no = (code, message) => say({ ok: false, code, message });
     const find = () => read(cx).elements.find((x) => x.key === req.key);
     let began = false;
+
     try {
       if (!(Date.now() < req.exp)) return no("outcome_unknown", "it came too late and was not done");
+
       if (req.born !== String(born())) return no("stale_ref", "the surface was opened again since");
       const el = find();
+
       if (!el || revOf(el) !== req.rev) return no("stale_ref", "the element changed since");
       const typed = typeof req.text === "string", go = typed ? el.fill : el.act;
+
       if (!go) return no("unsupported", `can't ${typed ? "fill" : "act on"} this`);
+
       if (el.busy) return no("pending", el.busy);
       const want = typed ? req.text.trim() : req.value ?? (el.pick ? true : !el.value);
+
       if (el.pick && !want) return no("unsupported", "pick another instead");
+
       if (want !== el.value) {
         began = true;
         go(want, cx);
         cx.notify();
+
         // Done means it reads back. A filter row with nothing to count goes once it's off.
         for (let i = 0, now = find(); now ? now.value !== want : want; now = find()) {
           if (++i > SETTLE_TRIES) return no("outcome_unknown", "asked for, but it doesn't read back");
           await cx.sleep(SETTLE);
         }
       }
+
       return say({ ok: true, label: el.label, value: want, rev: revOf({ ...el, value: want }) });
     } catch (e) { return no(began ? "outcome_unknown" : "unsupported", String(e?.message ?? e)); }
   };
@@ -66,11 +78,15 @@ export function uiSurface({ mod, read, born = () => "" }) {
   return (command, cx) => {
     if (!command.startsWith("ui:")) return false;
     let req;
+
     try { req = JSON.parse(decodeURIComponent(command.slice(3))); } catch { return true; }
+
     if (req?.v !== 1 || !DIR.test(req.dir)) return true;
+
     // Not awaited: the mod's own commands don't wait for this.
     if (req.op === "snap") void snap(req, cx);
     else if (req.op === "act") void act(req, cx);
+
     return true;
   };
 }
@@ -86,5 +102,6 @@ export const filterElements = (items, activate) => items
 export function withFixedSwitches(rows, filters) {
   const drawn = rows(filters), ids = new Set(drawn.map((x) => x.id));
   const fixed = rows({ ...filters, notSeen: true, leadsOnly: true, projectsOnly: true });
+
   return [...drawn, ...fixed.filter((x) => ["notSeen", "leadsOnly", "projectsOnly"].includes(x.kind) && !ids.has(x.id)).map((x) => ({ ...x, checked: false, rowCount: 0 }))];
 }

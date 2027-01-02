@@ -45,6 +45,7 @@ test("pairIdFor is symmetric and preserves @pid participant IDs", () => {
 
 test("appendEvent isolates distinct agent instances in the same terminal address", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "herdr-chats-test-"));
+
   try {
     const r1 = appendEvent(dir, {
       ts: 1000,
@@ -59,6 +60,7 @@ test("appendEvent isolates distinct agent instances in the same terminal address
       kind: "message",
       text: "Check the diff",
     });
+
     assert.equal(r1.pairId, "t12@5001--t14@6001");
 
     // A new agent (PID 9999) starts in t12 and messages t14 -> separate thread!
@@ -75,6 +77,7 @@ test("appendEvent isolates distinct agent instances in the same terminal address
       kind: "message",
       text: "Fresh session here",
     });
+
     assert.equal(r2.pairId, "t12@9999--t14@6001");
     assert.notEqual(r1.pairId, r2.pairId);
 
@@ -91,6 +94,7 @@ test("appendEvent isolates distinct agent instances in the same terminal address
 
 test("hc shim passes through non-send commands and logs instance-scoped send on exit 0 only", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "herdr-chats-shim-"));
+
   try {
     const fakeBin = path.join(tmp, "fake-real");
     const storeDir = path.join(tmp, "store");
@@ -112,6 +116,7 @@ exit 0
     );
 
     const shim = path.resolve(import.meta.dirname, "../bin/hc");
+
     const env = {
       ...process.env,
       HERDR_CHATS_REAL_HC: fakeHc,
@@ -248,6 +253,7 @@ test("cleanDisplayName prioritizes proj.title and subagent name over inherited p
 
 test("hc shim records distinct subagent worker name instead of parent tab where", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "herdr-chats-subagent-"));
+
   try {
     const fakeHc = path.join(tmp, "hc");
     const storeDir = path.join(tmp, "store");
@@ -263,10 +269,12 @@ exit 0
       { mode: 0o755 },
     );
     const shim = path.resolve(import.meta.dirname, "../bin/hc");
+
     const r = spawnSync(shim, ["send", "t28c", "[chat-ui-polish] Done"], {
       encoding: "utf8",
       env: { ...process.env, HERDR_CHATS_REAL_HC: fakeHc, HERDR_CHATS_DIR: storeDir, HC_TERMINAL_ID: "t2x0" },
     });
+
     assert.equal(r.status, 0);
     const idx = readIndex(storeDir);
     assert.equal(idx.agents["t28c@512"].name, "Lead");

@@ -28,9 +28,11 @@ const TERMINALS = {
 function sandbox(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chats-native-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
   for (const [ref, info] of Object.entries(TERMINALS)) fs.writeFileSync(path.join(dir, `${ref}.json`), JSON.stringify(info));
   fs.writeFileSync(path.join(dir, "junk.json"), "not json");
   fs.writeFileSync(path.join(dir, "hc"), `#!/bin/sh\n[ "$1" = get ] || exit 0\n[ "$HERDR_CHATS_DISABLE" = 1 ] || exit 3\ncat "${dir}/$3.json" 2>/dev/null\n`, { mode: 0o755 });
+
   return dir;
 }
 
@@ -39,15 +41,18 @@ const envFor = (store, extra) => ({ ...process.env, HC_TERMINAL_ID: "t12", HERDR
 function log(dir, logger, store, args, extra = {}) {
   const argv = [path.join(dir, "hc"), ...args];
   const opts = { encoding: "utf8", cwd: dir, env: envFor(store, extra) };
+
   return logger === "js" ? spawnSync(process.execPath, [path.join(BIN, "log-hc.mjs"), ...argv], opts) : spawnSync(NATIVE, argv, opts);
 }
 
 /** Every file of a store, with this run's times and random IDs replaced. */
 function snapshot(store, since) {
   const out = {};
+
   const walk = (rel) => {
     for (const e of fs.readdirSync(path.join(store, rel), { withFileTypes: true })) {
       const p = path.join(rel, e.name);
+
       if (e.isDirectory()) walk(p);
       else {
         out[p] = fs.readFileSync(path.join(store, p), "utf8")
@@ -56,23 +61,31 @@ function snapshot(store, since) {
       }
     }
   };
+
   if (fs.existsSync(store)) walk("");
+
   return out;
 }
 
 function bothMatch(dir, seed, sends) {
   const since = Date.now();
+
   const shots = ["js", "native"].map((logger) => {
     const store = path.join(dir, `store-${logger}`);
     fs.rmSync(store, { recursive: true, force: true });
+
     if (seed) fs.cpSync(seed, store, { recursive: true });
+
     for (const [args, extra] of sends) {
       const r = log(dir, logger, store, args, extra);
       assert.equal(r.status, 0, `${logger} ${JSON.stringify(args)}: ${r.stderr}`);
     }
+
     return snapshot(store, since);
   });
+
   assert.deepEqual(shots[1], shots[0]);
+
   return shots[1];
 }
 
@@ -113,6 +126,7 @@ const SENDS = [
 
 test("both loggers leave the same bytes for every kind of send", { skip }, (t) => {
   const dir = sandbox(t);
+
   for (const send of SENDS) bothMatch(dir, null, [send]);
   const files = bothMatch(dir, null, SENDS);
   assert.ok(Object.keys(files).length > 10);
@@ -130,6 +144,7 @@ test("both loggers update an existing index the same way", { skip }, (t) => {
   idx.updatedAt = 99999999999999;
   idx.threads["t12@512--t14@614"].lastAt = 88888888888888;
   const sends = [[["send", "t14", "hi"]], [["send", "kid", "hi"]], [["put", "t14", "hc"]], [["send", "t12", "back"], { HC_TERMINAL_ID: "t14" }]];
+
   for (const body of [JSON.stringify(idx), "{ not json", "", "[]", "null", '{"agents":{},"threads":"x","updatedAt":"12"}', '{"agents":[],"threads":[]}', '{"agents":{"t12@512":null,"t14@614":{"turn":null}}}']) {
     fs.writeFileSync(file, body);
     bothMatch(dir, seed, sends);
@@ -148,10 +163,12 @@ test("writers in both languages share the lock and lose nothing", { skip }, asyn
   const dir = sandbox(t);
   const store = path.join(dir, "store");
   const argv = [path.join(dir, "hc"), "send", "t14"];
+
   const runs = Array.from({ length: 24 }, (_, i) => new Promise((resolve) => {
     const [cmd, args] = i % 4 === 0 ? [process.execPath, [path.join(BIN, "log-hc.mjs"), ...argv, `js ${i}`]] : [NATIVE, [...argv, `native ${i}`]];
     spawn(cmd, args, { env: envFor(store), stdio: "ignore" }).on("close", resolve);
   }));
+
   assert.deepEqual(new Set(await Promise.all(runs)), new Set([0]));
   const lines = fs.readFileSync(path.join(store, "threads/t12@512--t14@614.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).text);
   assert.equal(new Set(lines).size, 24);
@@ -204,6 +221,7 @@ test("the shim needs no JS runtime, and HERDR_CHATS_LOGGER=js goes back to it", 
   const dir = sandbox(t);
   const links = path.join(dir, "links");
   fs.mkdirSync(links);
+
   for (const f of ["hc", "log-hc"]) fs.symlinkSync(path.join(BIN, f), path.join(links, f));
   const run = (store, extra) => spawnSync(path.join(links, "hc"), ["send", "t14", "x"], { env: { ...envFor(path.join(dir, store)), HERDR_CHATS_REAL_HC: path.join(dir, "hc"), PATH: "/usr/bin:/bin", ...extra } });
   run("a");

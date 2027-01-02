@@ -7,6 +7,7 @@ const realHc = process.argv[2];
 const hcArgs = process.argv.slice(3);
 
 const parsed = parseHcArgs(hcArgs);
+
 if (!parsed) process.exit(0);
 
 const now = Date.now();
@@ -19,14 +20,18 @@ if (!fromRef || fromRef.toLowerCase() === "human") {
   if (parsed.kind !== "message") process.exit(0);
   const envBot = (process.env.HERDR_CHATS_BOT || "").trim();
   const tagged = parseInboundBotMessage(parsed.text);
+
   if (!tagged && !envBot) process.exit(0);
   const toInfo = await queryTerminal(realHc, parsed.target);
   const toAddress = toInfo?.address || parsed.target;
+
   if (!toAddress || toAddress.toLowerCase() === "human" || toInfo?.isShell) process.exit(0);
   const bot = envBot ? resolveBot(envBot) : tagged.bot;
+
   const text = tagged
     ? (tagged.taskId ? `[${tagged.taskId}] ${tagged.body}` : tagged.body)
     : parsed.text.trim();
+
   if (!text) process.exit(0);
   appendEvent(storeDir, {
     ts: now,
@@ -56,7 +61,9 @@ const [fromInfo, toInfo] = await Promise.all([
 // Ignore sends where either endpoint is human, self, or a plain interactive shell.
 const fromAddress = fromInfo?.address || fromRef;
 const toAddress = toInfo?.address || parsed.target;
+
 if (!toAddress || toAddress.toLowerCase() === "human" || fromAddress === toAddress) process.exit(0);
+
 if (fromInfo?.isShell || toInfo?.isShell) process.exit(0);
 
 const attachment = parsed.kind === "put" ? describeAttachment(parsed.filePath) : null;

@@ -4,6 +4,7 @@ const path = require("node:path");
 
 (async () => {
   const U = await import("./model.js");
+
   const {
     addressOfParticipant,
     pidOfParticipant,
@@ -121,6 +122,7 @@ const path = require("node:path");
     ["t12", { address: "t12", title: "Fresh Pi", status: "idle", isShell: false, isAgent: true, fgPid: 999, programKey: "pi", turn: 1 }],
     ["t14", live.get("t14")],
   ]);
+
   assert.deepEqual(peersForAgent(idx, "t12", liveRestarted, {}), []);
   // Meanwhile t14 still keeps its archived thread with the exited t12@101, frozen as "Lead" (NOT "Fresh Pi").
   const t14Peers = peersForAgent(idx, "t14", liveRestarted, {});
@@ -178,9 +180,11 @@ const path = require("node:path");
       "hal--t1tr": { id: "hal--t1tr", a: "hal", b: "t1tr", aAddress: "hal", bAddress: "t1tr", count: 1, lastAt: 9000, lastFrom: "hal", lastPreview: "[jh1] scan" },
     },
   }));
+
   const bridgeLive = new Map([
     ["t1tr", { address: "t1tr", title: "grokbot-bridge", status: "done", isShell: false, isAgent: true, fgPid: null, programKey: "pi", turn: 6 }],
   ]);
+
   const bridgePeers = peersForAgent(botIdx, "t1tr", bridgeLive, {});
   assert.equal(bridgePeers.length, 2);
   assert.equal(bridgePeers[0].peerAddress, "hal");
@@ -250,15 +254,22 @@ const path = require("node:path");
   const pfSrc = fs.readFileSync(path.join(__dirname, "panel-focus.js"), "utf8")
     .replace(/^import .*$/m, "")
     .replace(/^export\s+/gm, "");
+
   const harness = { shared: {}, layoutRoot: null };
+
   const pf = new Function("shared", "setShared", "layout",
     `${pfSrc}\nreturn { watchPanelFocus, askPanelFocus, slotInFront };`)(
     (k) => harness.shared[k], (k, v) => { harness.shared[k] = v; }, () => harness.layoutRoot);
+
   const layoutWith = (active, hidden = false) => ({ id: "root", children: [{ id: "panel", hidden, children: [{ id: "panel-body", active }] }] });
   let tick = null, every = null, focusCalls = 0, focusedNow = false, notified = 0;
   const view = {};
   const handle = { focus() { focusCalls++; focusedNow = true; }, is_focused: () => focusedNow };
-  const fakeCx = { timer: { every(ms, fn) { every = ms; tick = fn; return 1; } }, notify() { notified++; } };
+
+  const fakeCx = { timer: { every(ms, fn) { every = ms; tick = fn;
+
+ return 1; } }, notify() { notified++; } };
+
   pf.watchPanelFocus(view, "chats", fakeCx, () => handle);
   assert.equal(every, 100);
   tick(fakeCx); // no request
@@ -289,6 +300,7 @@ const path = require("node:path");
   {
     const nowTs = 2_000_000_000_000;
     const SRV = "5f0c1a2b-0000-4000-8000-00000000abcd";
+
     const uniIdx = parseIndex(JSON.stringify({
       version: 1,
       updatedAt: nowTs,
@@ -317,6 +329,7 @@ const path = require("node:path");
         },
       },
     }));
+
     const uniLive = new Map([
       ["t10", { address: "t10", name: "Alpha", title: "Alpha", status: "idle", isAgent: true, fgPid: 100, programKey: "pi" }],
       ["t11", { address: "t11", name: "Beta", title: "Beta", status: "working", isAgent: true, fgPid: 110, programKey: "codex" }],
@@ -360,6 +373,7 @@ const path = require("node:path");
 
     // Remote transcript: receipts attach to their message, a held summary yields to the full text.
     const line = (o) => JSON.stringify(o);
+
     const raw = [
       line({ id: "tt-held:5f0c1a2b:m1", ts: 1000, observedAt: 1000, kind: "message", boundary: "ext->local", fromName: "Quill", text: "first li", messageId: "m1", partial: true }),
       line({ id: "tt:5f0c1a2b:m1", ts: 900, observedAt: 2000, kind: "message", boundary: "ext->local", from: "p1", fromName: "Quill", fromAgentType: "hermes", text: "first line in full @Local-One.", messageId: "m1", sequence: 7, serverId: SRV, conversationId: "c2" }),
@@ -369,6 +383,7 @@ const path = require("node:path");
       line({ id: "tt-confirm:5f0c1a2b:m1:p9", ts: 3500, kind: "confirm", receipt: { of: "tt:5f0c1a2b:m1", by: "p9", byName: "Local-One" } }),
       "not json",
     ].join("\n");
+
     const msgs = U.parseRemoteThread(raw);
     assert.equal(msgs.length, 2);
     assert.equal(msgs[0].text, "first line in full @Local-One.");
@@ -408,9 +423,11 @@ const path = require("node:path");
     const botProv = U.provenanceRows({ id: "x", from: "relaybot", to: "t10@100", kind: "message" }, uniIdx.threads["relaybot--t10@100"], uniIdx);
     assert.equal(get(botProv, "transport").value, "hc");
     assert.equal(get(botProv, "project"), undefined);
+
     const projProv = U.provenanceRows(
       { id: "m9", from: "t10@100", to: "relaybot", transport: "proj-reply", meta: { project: "demo", taskId: "tsk_1", cardId: "crd_1", channel: "grokbot" } },
       uniIdx.threads["relaybot--t10@100"], uniIdx);
+
     assert.deepEqual(["transport", "project", "task", "card", "channel", "event"].map((l) => get(projProv, l).value),
       ["proj-reply", "demo", "tsk_1", "crd_1", "grokbot", "proj:m9"]);
     assert.equal(get(U.provenanceRows({ id: "proj:m9", transport: "proj-tell" }, null, uniIdx), "event").value, "proj:m9");
@@ -419,11 +436,13 @@ const path = require("node:path");
 
     // The view keeps its rules in model*.js and its remote drawing in unified*.js.
     const ownedJs = fs.readdirSync(__dirname).filter((f) => f.endsWith(".js"));
+
     for (const f of ownedJs.filter((n) => n.startsWith("unified"))) {
       const src = fs.readFileSync(path.join(__dirname, f), "utf8");
       assert.doesNotMatch(src, /gradient/i, f);
       assert.doesNotMatch(src, /from "herdr"/, f);
     }
+
     for (const f of ownedJs) {
       const src = fs.readFileSync(path.join(__dirname, f), "utf8");
       assert.doesNotMatch(src, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i, f); // no baked-in server or participant ID

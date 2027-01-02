@@ -12,6 +12,7 @@ const shim = path.resolve(import.meta.dirname, "../bin/hc");
 
 function withDir(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "herdr-chats-grok-"));
+
   try { fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -35,12 +36,15 @@ exit 0
 `,
     { mode: 0o755 },
   );
+
   return fakeHc;
 }
 
 function runLogger(storeDir, args, extraEnv = {}) {
   const env = { ...process.env, HERDR_CHATS_DIR: storeDir, ...extraEnv };
+
   if (!("HC_TERMINAL_ID" in extraEnv)) delete env.HC_TERMINAL_ID;
+
   return spawnSync(process.execPath, [script, ...args], { encoding: "utf8", env });
 }
 
@@ -86,10 +90,12 @@ test("parseInboundBotMessage reads proj tell tags from bots and skips local send
   assert.deepEqual(parseInboundBotMessage("[fyi from hal card:crd_2] heads up"), { bot: hal, kind: "note", taskId: null, body: "heads up" });
   assert.equal(parseInboundBotMessage("[from Seek Deep task:tsk_3] notes").bot.address, "seek-deep");
   assert.equal(parseInboundBotMessage("[from grokbot task:tsk_c] hi").bot.address, "grokbot");
+
   for (const sender of ["lead:beta", "chief", "Chief", "moshi", "hc:t12", "human", "t28c", "Lead t28c", "the meeting notes", "https://x.dev"]) {
     assert.equal(parseInboundBotMessage(`[from ${sender} task:tsk_1] body`), null, sender);
     assert.equal(parseInboundBotMessage(`[fyi from ${sender}] body`), null, sender);
   }
+
   assert.equal(parseInboundBotMessage("[from task:tsk_1] body"), null);
   assert.equal(parseInboundBotMessage("[from hal task:tsk_1]"), null);
 });
@@ -117,6 +123,7 @@ test("out (with HC_TERMINAL_ID) and in (without HC_TERMINAL_ID) resolve to one l
       ["out", JSON.stringify({ from: "grokbot-bridge", task_id: "t42", status: "done", agent: "lead", summary: "All green" })],
       { HERDR_CHATS_REAL_HC: fakeHc, HC_TERMINAL_ID: "t1tr" },
     );
+
     assert.equal(r1.status, 0);
 
     // Inbound runs from outside Herdr (no HC_TERMINAL_ID); resolves "grokbot-bridge" -> t1tr.
@@ -249,12 +256,15 @@ test("secret-like input fields never reach the store; text is truncated", () => 
       Authorization: "Bearer SECRETTOKEN",
       headers: { Authorization: "Bearer SECRETTOKEN" },
     };
+
     assert.equal(runLogger(dir, ["out", JSON.stringify(payload)], { HERDR_GROKBOT_NO_HC: "1" }).status, 0);
     const file = path.join(dir, "threads", "grokbot--grokbot-bridge.jsonl");
     const raw = fs.readFileSync(file, "utf8") + fs.readFileSync(path.join(dir, "index.json"), "utf8");
+
     for (const s of ["SECRETURL", "SECRETKEY", "SECRETTOKEN", "Authorization", "hooks.example"]) {
       assert.equal(raw.includes(s), false, s);
     }
+
     const rec = JSON.parse(fs.readFileSync(file, "utf8").trim());
     assert.ok(rec.text.length <= 4000);
   });

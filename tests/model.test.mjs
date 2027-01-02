@@ -17,6 +17,7 @@ test("Today and Yesterday hold on the days the clocks change", () => {
       day(at(2026, 9, 25, 0, 30), at(2026, 9, 26, 12)),
       day(at(2026, 2, 28, 23, 30), at(2026, 2, 30, 12)),
     ]));`;
+
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, TZ: "Europe/Berlin" } });
   assert.deepEqual(JSON.parse(r.stdout), ["Today", "Yesterday", "Mar 28"], r.stderr);
 });

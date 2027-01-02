@@ -4,6 +4,7 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 
 const host = globalThis.__viewerHost = { read: async () => null, exec: async () => ({ code: 1, stdout: "", stderr: "" }) };
+
 const fake = {
   "gpui-kit": "export class View {}\nexport const div = null, svg = null, image = null;",
   "gpui-base": "export const v_flex = null, h_flex = null, Popup = null, ScrollHandle = { new: () => ({}) };",
@@ -16,25 +17,31 @@ export const props = () => ({}), settings = () => ({}), theme = () => ({}), wind
 export const setShared = () => {}, run = () => {}, closeOverlay = () => {}, writeTextFile = async () => {};
 export const hc = async () => ({ code: 1 }), watchFolder = async () => [], nextCommand = async () => "";`,
 };
+
 registerHooks({
   resolve: (s, c, next) => (fake[s] ? { url: `viewer-host:${s}`, shortCircuit: true } : next(s, c)),
   load: (u, c, next) => (u.startsWith("viewer-host:") ? { format: "module", source: fake[u.slice(12)], shortCircuit: true } : next(u, c)),
 });
+
 const { default: Chats } = await import("../mod/nexus-chats/main.js");
 
 const pair = (b, lastAt) => ({ id: `t1--${b}`, a: "t1", b, aAddress: "t1", bAddress: b, lastAt, count: 1 });
 const INDEX = JSON.stringify({ version: 1, threads: { "t1--t2": pair("t2", 10), "t1--t3": pair("t3", 20) } });
 const cx = { notify() {} };
+
 function view() {
   const v = new Chats();
   v.init({}, { focus_handle: () => ({}) });
+
   return v;
 }
+
 const threadIds = (v) => Object.keys(v.index.threads);
 
 test("an index past readTextFile's 1 MiB limit is still read", async () => {
   const v = view();
   host.read = async () => { throw new Error("file exceeds 1 MiB"); };
+
   host.exec = async (cmd, args) => (cmd === "cat" && args.at(-1) === "/h/.local/state/herdr-chats/index.json" ? { code: 0, stdout: INDEX, stderr: "" } : { code: 1, stdout: "", stderr: "" });
   await v.reloadIndex(cx);
   assert.deepEqual(threadIds(v), ["t1--t2", "t1--t3"]);
@@ -54,7 +61,9 @@ test("an index that can't be read for a moment leaves the chats on screen, and a
   host.read = async () => INDEX;
   await v.reloadIndex(cx);
   host.read = async () => { throw new Error("busy"); };
+
   host.exec = async () => { throw new Error("busy"); };
+
   await v.reloadIndex(cx);
   assert.deepEqual(threadIds(v), ["t1--t2", "t1--t3"]);
   host.read = async () => null;

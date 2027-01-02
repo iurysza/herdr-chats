@@ -9,6 +9,7 @@ import { appendEvent, withIndexLock } from "../lib/store.mjs";
 const tmp = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chats-lock-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
   return dir;
 };
 

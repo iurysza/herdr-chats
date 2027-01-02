@@ -29,6 +29,7 @@ export function renderPeerRow(view, t, font, p, now) {
   const rootRing = Boolean(active && view.kbFocus && view.listFocus?.is_focused?.());
   const prev = cleanPreviewMemo(p.lastPreview);
   const relTime = formatRelativeTime(p.lastAt, now);
+
   const row = h_flex()
     .id(rowId)
     .w_full()
@@ -93,7 +94,9 @@ export function renderPeerRow(view, t, font, p, now) {
             ),
         ),
     );
+
   const wrapped = stop(view, t, rowId, row, RADIUS.lg, { act: (cx) => view.selectThread(p.threadId, cx) });
+
   return rootRing ? withFocusRing(wrapped, t, RADIUS.lg) : wrapped;
 }
 
@@ -111,6 +114,7 @@ export function renderAllList(view, t, font, peers) {
 
   for (const { id, label, foldable, peers: rows } of sections) {
     const open = !foldable || !view.foldedPeers.has(id);
+
     if (foldable) view.stopScrollIndex.set(`chats-section-${id}`, items.length);
     items.push(
       U.sectionLabel(t, KIT, id, label, open ? null : String(rows.length), {
@@ -120,7 +124,9 @@ export function renderAllList(view, t, font, peers) {
         view,
       }),
     );
+
     if (!open) continue;
+
     for (const p of rows) {
       rowIndex.set(p.threadId, items.length);
       items.push(view.renderPeerRow(t, font, p, now));
@@ -128,6 +134,7 @@ export function renderAllList(view, t, font, peers) {
   }
 
   view.peerRowIndex = rowIndex;
+
   return v_flex()
     .id("chats-all-list")
     .flex_1()
@@ -204,6 +211,7 @@ export function renderAttachment(view, t, font, att, key, { compact = false, fir
               .child(att.name || "image"),
           ),
       );
+
     return stop(view, t, attId, card, RADIUS.md, { act: () => view.openInFiles(att.path) });
   }
 
@@ -231,6 +239,7 @@ export function renderAttachment(view, t, font, att, key, { compact = false, fir
     })
     .child(svg(`${MOD}/icons/paperclip.svg`).size(13).flex_none().text_color(hot ? t.foreground : t.muted))
     .child(div().min_w(0).truncate().text_size(TEXT.body).font_medium().text_color(t.foreground).child(att.name || "attachment"));
+
   return stop(view, t, attId, fileCard, RADIUS.md, { act: () => view.openInFiles(att.path) });
 }
 
@@ -244,9 +253,11 @@ export function renderMessages(view, t, font, me, peer) {
     const loadMore = (cx) => {
       const willClear = hiddenCount <= DEFAULT_MSG_WINDOW;
       view.msgWindow += DEFAULT_MSG_WINDOW;
+
       if (willClear && view.kbFocus) view.listFocus.focus();
       cx.notify();
     };
+
     view.stopScrollIndex.set("chats-load-earlier", items.length);
     items.push(
       h_flex()
@@ -272,18 +283,21 @@ export function renderMessages(view, t, font, me, peer) {
 
   for (let i = 0; i < annotated.length; i++) {
     const { message: m, day, dayBreak, sameAsPrev } = annotated[i];
+
     if (dayBreak) items.push(U.dayDivider(t, day, i > 0));
 
     const isHuman = m.from === "human" || m.fromAddress === "human";
     const isMe = !isHuman && (m.from === peer.myId || (m.fromAddress || addressOfParticipant(m.from)) === me.address);
     const rightSide = isMe || isHuman;
     const storedSender = view.index?.agents?.[m.from] || null;
+
     // Use resolved peerName (handles live tabs & recovered historical worker names without Lead collisions).
     const senderName = isHuman
       ? "You"
       : isMe
         ? (me.name || peer.myStoredName || storedSender?.name || m.fromName)
         : (peer.peerName || storedSender?.name || m.fromName);
+
     const selected = Boolean(view.selMsgId) && m.id === view.selMsgId;
     const bubbleBg = U.messageFill(t, KIT, rightSide, selected);
 
@@ -296,6 +310,7 @@ export function renderMessages(view, t, font, me, peer) {
     const bodyText = mv ? mv.bodyText : (m.text || "");
     const headerStrip = parsed ? U.structuredHeaderStrip(t, parsed) : null;
     const expandKey = `${peer.threadId || "local"}:${m.id || i}`;
+
     if (mv && mv.clip.truncated) expandKeys.set(m.id, expandKey);
 
     const metaRow = sameAsPrev ? null : U.messageMeta(t, senderName, m.ts);
@@ -304,14 +319,17 @@ export function renderMessages(view, t, font, me, peer) {
     const msgStopId = `chats-msg-${m.id ?? i}`;
     const clockText = formatClock(m.ts);
     const msgSummary = cleanPreviewMemo(bodyText).text.slice(0, 80);
+
     const msgLabel = [
       `Message from ${senderName}`,
       clockText || null,
       msgSummary || (atts.length ? `${atts.length} ${atts.length === 1 ? "attachment" : "attachments"}` : null),
     ].filter(Boolean).join(" · ");
+
     if (mv && mv.clip.truncated) {
       view.stopScrollIndex.set(`chats-expand-${expandKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`, msgItemIdx);
     }
+
     atts.forEach((_att, j) => view.stopScrollIndex.set(`chat-att-${i}-${j}`, msgItemIdx));
 
     const bubbleEl = v_flex()
@@ -339,12 +357,14 @@ export function renderMessages(view, t, font, me, peer) {
           .map((att, j) => view.renderAttachment(t, font, att, `${i}-${j}`, { compact: !showText, first: j === 0 }))
           .filter(Boolean),
       );
+
     const bubble = stop(view, t, msgStopId, bubbleEl, RADIUS.lg, {
       role: "button",
       label: msgLabel,
       selected,
       act: (cx) => {
         view.selMsgId = m.id;
+
         if (mv && mv.clip.truncated) view.toggleExpandMessage(expandKey, cx);
         else cx.notify();
       },
@@ -390,5 +410,6 @@ export function renderMessages(view, t, font, me, peer) {
 export function renderEmpty(t, meName, isShell = false) {
   const title = isShell ? "No agent in this tab" : meName ? "No chats yet" : "No agent selected";
   const hint = isShell || !meName ? undefined : "Messages this agent sends or gets with hc send appear here.";
+
   return blank(t, "chats-empty", { icon: `${MOD}/icons/message-square.svg`, title, hint }).flex_1().min_h(0);
 }

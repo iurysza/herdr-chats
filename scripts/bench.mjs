@@ -20,16 +20,19 @@ const withQuickJs = args.includes("--quickjs");
 const storeDir = process.env.HERDR_CHATS_DIR || path.join(os.homedir(), ".local/state/herdr-chats");
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "chats-bench-"));
+
 const beforeSrc = (() => {
   try { return execFileSync("git", ["-C", ROOT, "show", `${baseRef}:mod/nexus-chats/model.js`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); }
   catch { return execFileSync("git", ["-C", ROOT, "show", `${baseRef}:mod/chats/model.js`], { encoding: "utf8" }); }
 })();
+
 const afterSrc = fs.readFileSync(path.join(ROOT, "mod/nexus-chats/model.js"), "utf8");
 
 // ---- data -------------------------------------------------------------------------------------
 function syntheticIndex() {
   const threads = {};
   const agents = {};
+
   for (let i = 0; i < 700; i++) {
     const a = `t${(i % 60).toString(36)}@${1000 + i}`;
     const b = `t${((i * 7) % 60 + 60).toString(36)}@${5000 + i}`;
@@ -38,8 +41,10 @@ function syntheticIndex() {
     const id = [a, b].sort().join("--");
     threads[id] = { id, a: [a, b].sort()[0], b: [a, b].sort()[1], count: 5, lastAt: 1_700_000_000_000 + i * 1000, lastFrom: b, lastPreview: `[slug-${i}] done Worker: shipped ${i}` };
   }
+
   return JSON.stringify({ version: 1, updatedAt: Date.now(), agents, threads });
 }
+
 const rawIndex = (() => {
   try { return fs.readFileSync(path.join(storeDir, "index.json"), "utf8"); } catch { return syntheticIndex(); }
 })();
@@ -51,11 +56,14 @@ const SAMPLE = [
   "ok",
   "Summary:\nThe store grew to 700 threads.\n- index.json 474 KB\n- largest thread 787 KB\n" + "More context here. ".repeat(12),
 ];
+
 const lines = [];
+
 for (let i = 0; i < 1500; i++) {
   const from = i % 3 === 0 ? "t1@100" : "t2@200";
   lines.push(JSON.stringify({ id: `m${i}`, ts: 1_700_000_000_000 + i * 45_000, from, to: from === "t1@100" ? "t2@200" : "t1@100", fromAddress: from.split("@")[0], kind: "message", text: SAMPLE[i % SAMPLE.length] }));
 }
+
 const rawThread = `${lines.join("\n")}\n`;
 const appendLine = `${JSON.stringify({ id: "m-new", ts: 1_700_000_000_000 + 1500 * 45_000, from: "t1@100", to: "t2@200", kind: "message", text: "one more" })}\n`;
 
@@ -63,28 +71,39 @@ const appendLine = `${JSON.stringify({ id: "m-new", ts: 1_700_000_000_000 + 1500
 const idxObj = JSON.parse(rawIndex);
 const counts = new Map();
 const recent = [];
+
 for (const t of Object.values(idxObj.threads || {})) {
   if (!t?.a || !t?.b) continue;
+
   for (const id of [t.a, t.b]) {
     const addr = id.split("@")[0];
     counts.set(addr, (counts.get(addr) || 0) + 1);
     recent.push([t.lastAt || 0, id]);
   }
 }
+
 const focus = [...counts.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] || "t1";
+
 recent.sort((x, y) => y[0] - x[0]);
+
 const liveEntries = [];
 const seenAddr = new Set();
+
 for (const [, id] of recent) {
   const addr = id.split("@")[0];
+
   if (seenAddr.has(addr)) continue;
   seenAddr.add(addr);
   const stored = idxObj.agents?.[id] || {};
   liveEntries.push([addr, { address: addr, name: stored.name || addr, title: stored.name || addr, status: "idle", isShell: false, isAgent: true, turn: null, sessionId: stored.sessionId || null, fgPid: stored.fgPid || null, programKey: stored.program || "pi", program: null, labels: null }]);
+
   if (liveEntries.length >= 40) break;
 }
+
 if (!seenAddr.has(focus)) liveEntries.push([focus, { address: focus, name: focus, title: focus, status: "idle", isShell: false, isAgent: true, programKey: "pi" }]);
+
 const seen = {};
+
 for (const t of Object.values(idxObj.threads || {}).slice(0, 132)) seen[t.id] = t.lastAt;
 
 const DATA = { rawIndex, rawThread, appendLine, focus, liveEntries, seen };
@@ -189,23 +208,31 @@ function runBench(B, A, D, minMs) {
 
 // ---- Node ---------------------------------------------------------------------------------------
 fs.writeFileSync(path.join(work, "before.mjs"), beforeSrc);
+
 fs.writeFileSync(path.join(work, "after.mjs"), afterSrc);
+
 const B = await import(pathToFileURL(path.join(work, "before.mjs")).href);
 const A = await import(pathToFileURL(path.join(work, "after.mjs")).href);
+
 // eslint-disable-next-line no-new-func
 const runBench = new Function(`${BENCH_BODY}; return runBench;`)();
 const node = runBench(B, A, DATA, 300);
 
 const fmt = (res, engine) => {
   const rows = [];
+
   for (const [k, v] of Object.entries(res)) {
     const speed = v.before && v.after ? `${(v.before / v.after).toFixed(1)}x` : "";
     rows.push(`| ${engine} | ${k} | ${v.before ?? "—"} | ${v.after} | ${speed} |`);
   }
+
   return rows.join("\n");
 };
+
 console.log(`index.json ${DATA.rawIndex.length} B, thread ${DATA.rawThread.length} B / 1500 messages, focus ${DATA.focus}, ${DATA.liveEntries.length} live terminals\n`);
+
 console.log("| engine | path | before ms | after ms | speedup |\n|---|---|---|---|---|");
+
 console.log(fmt(node, "node"));
 
 // ---- QuickJS (Herdr's mod engine), through `herdr-app check` --------------------------------------
@@ -218,6 +245,7 @@ if (withQuickJs) {
   fs.writeFileSync(path.join(mod, "data.js"), `export const DATA = ${JSON.stringify(DATA)};\n`);
   const res = {};
   const heavy = new Set(["threadAppend", "threadColdOpen", "parseIndex"]);
+
   // Herdr interrupts one host call after ~1 s, so each case gets its own `herdr-app check` run.
   for (const c of ["parseIndex", "threadAppend", "threadUnchanged", "threadColdOpen", "renderThread", "renderThreadFirstPaint", "renderList"]) for (const side of ["before", "after"]) {
     fs.writeFileSync(path.join(mod, "main.js"), `import { View, div } from "gpui-kit";
@@ -231,15 +259,20 @@ export default class Bench extends View {
 }
 `);
     let out = "";
+
     try {
       out = execFileSync("herdr-app", ["check", mod], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
     } catch (e) {
       out = `${e.stdout || ""}${e.stderr || ""}`;
     }
+
     const m = /BENCH_RESULT (.*?) BENCH_END/s.exec(out);
+
     if (m) res[c] = { ...res[c], [side]: JSON.parse(m[1])[side] };
     else { console.error(`QuickJS ${c} ${side}: no result (${/interrupted/.test(out) ? "interrupted by the ~1 s host-call limit" : out.slice(-400)})`); process.exitCode = 1; }
   }
+
   console.log(fmt(res, "quickjs"));
 }
+
 fs.rmSync(work, { recursive: true, force: true });

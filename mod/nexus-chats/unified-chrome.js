@@ -19,6 +19,7 @@ export function actorBadge(t, font, K, name, size = 28, radius = RADIUS.lg) {
   const letter = (String(name || "?").trim().replace(/^[#@]/, "")[0] || "?").toUpperCase();
   const tone = t.ansi6 ?? t.accent;
   const textSize = size <= 18 ? TEXT.micro : size <= 24 ? TEXT.label : TEXT.body;
+
   return h_flex()
     .size(size)
     .flex_none()
@@ -55,8 +56,11 @@ export function channelBadge(t, K, size = 28, radius = RADIUS.lg) {
 
 export function rowBadge(t, font, K, row, size = 28, radius = RADIUS.lg) {
   if (row.kind === "channel") return channelBadge(t, K, size, radius);
+
   if (row.kind === "dm") return actorBadge(t, font, K, row.title, size, radius);
+
   if (row.external) return K.programBadge(t, font, row.peer.peerProgram, row.peer.peerProgramObj, size, radius);
+
   return K.programBadge(t, font, row.peer?.peerProgram || row.me.programKey, row.peer?.peerProgram ? row.peer.peerProgramObj : row.me.program, size, radius);
 }
 
@@ -89,11 +93,14 @@ export function scopeBar(view, t, K, scope) {
             keyDown: (e, cx) => {
               if (e.modifiers?.platform || e.modifiers?.control || e.modifiers?.alt) return false;
               const k = String(e.key || "").toLowerCase();
+
               if (k !== "left" && k !== "right") return false;
               const next = SCOPES.find((x) => x.id !== s.key)?.id;
+
               if (!next) return false;
               view.setScope(next, cx);
               view.focusStop?.(`chats-scope-${next}`, cx);
+
               return true;
             },
           }),
@@ -103,6 +110,7 @@ export function scopeBar(view, t, K, scope) {
 
 export function sectionLabel(t, K, id, label, countText = null, { first = false, onClick = null, open = null, view = null } = {}) {
   const secId = `chats-section-${id}`;
+
   const el = sectionHead(t, secId, label, {
     px: 8,
     toggle: onClick ?? undefined,
@@ -112,8 +120,10 @@ export function sectionLabel(t, K, id, label, countText = null, { first = false,
     .rounded(RADIUS.md)
     .mt(first ? 4 : 10)
     .when(Boolean(countText), (x) => x.child(count(t, countText).min_w(20).text_right()));
+
   if (!onClick || !view) return el;
   const ariaLabel = open === null ? label : `${label}, ${open ? "expanded" : "collapsed"}`;
+
   return K.stop(view, t, secId, el, RADIUS.md, { label: ariaLabel, act: (cx) => onClick(cx) });
 }
 
@@ -124,6 +134,7 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
   const relTime = formatRelativeTime(row.lastAt, now);
   const prev = cleanPreviewMemo(row.preview);
   const titleText = indent ? (row.serverName || row.me?.name || row.title) : row.kind === "channel" ? row.title.replace(/^#/, "") : row.title;
+
   const el = h_flex()
     .id(rowId)
     .w_full()
@@ -187,7 +198,9 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
             ),
         ),
     );
+
   const wrapped = K.stop(view, t, rowId, el, RADIUS.lg, { act: (cx) => view.openThread(row.threadId, cx) });
+
   return rootRing ? K.withFocusRing(wrapped, t, RADIUS.lg) : wrapped;
 }
 
@@ -197,6 +210,7 @@ export function computerList(view, t, font, K, sections, localOpen) {
   const rowIndex = new Map();
   const now = Date.now();
   let hadSection = false;
+
   const push = (row, indent = false) => {
     rowIndex.set(row.threadId, items.length);
     items.push(listRow(view, t, font, K, row, view.cursorId, now, indent));
@@ -205,15 +219,19 @@ export function computerList(view, t, font, K, sections, localOpen) {
   if (sections.channels.length) {
     items.push(sectionLabel(t, K, "channels", "Channels", null, { first: !hadSection }));
     hadSection = true;
+
     for (const row of sections.channels) push(row);
   }
+
   if (sections.remote.length) {
     items.push(sectionLabel(t, K, "remote", "Remote", null, { first: !hadSection }));
     hadSection = true;
+
     for (const group of sections.remote) {
       group.rows.forEach((row, i) => push(row, i > 0));
     }
   }
+
   if (sections.local.length) {
     view.stopScrollIndex?.set("chats-section-local", items.length);
     items.push(
@@ -225,8 +243,10 @@ export function computerList(view, t, font, K, sections, localOpen) {
       }),
     );
     hadSection = true;
+
     if (localOpen) for (const row of sections.local) push(row);
   }
+
   view.listRowIndex = rowIndex;
 
   return v_flex()
@@ -253,6 +273,7 @@ function headerIconBtn(view, t, K, { id, icon, label, active = false, disabled =
     view.hot = null;
     onClick(cx);
   };
+
   const el = button(t, id, {
     icon: `${K.MOD}/icons/${icon}.svg`,
     label,
@@ -268,6 +289,7 @@ function headerIconBtn(view, t, K, { id, icon, label, active = false, disabled =
         .on_hover((on, cx) => view.setHot(id, on, cx))
         .on_click((_e, cx) => act(cx)),
     );
+
   return disabled ? el : K.stop(view, t, id, el, RADIUS.lg, { act });
 }
 
@@ -275,11 +297,13 @@ function headerIconBtn(view, t, K, { id, icon, label, active = false, disabled =
 export function listSkeleton(t, K) {
   const fill = K.alpha(t.foreground, "0d");
   const soft = K.alpha(t.foreground, "08");
+
   const widths = [
     [112, 210],
     [96, 176],
     [128, 194],
   ];
+
   return v_flex()
     .id("chats-list-skeleton")
     .flex_1()
@@ -336,11 +360,13 @@ export function listSkeleton(t, K) {
 /** Geometry-matched loading skeleton for a cold thread open (same padding and bubble rhythm). */
 export function threadSkeleton(t, K) {
   const soft = K.alpha(t.foreground, "08");
+
   const rows = [
     { right: false, w: 220, h: 46 },
     { right: true, w: 184, h: 42 },
     { right: false, w: 256, h: 54 },
   ];
+
   return v_flex()
     .id("chats-thread-skeleton")
     .flex_1()
@@ -358,6 +384,7 @@ export function threadSkeleton(t, K) {
           .when(!r.right, (el) => el.items_start())
           .child(div().w(88).h(11).rounded(RADIUS.sm).bg(soft))
           .child(div().w(r.w).max_w_full().h(r.h).rounded(RADIUS.lg).bg(soft));
+
         return h_flex()
           .id(`chats-skel-msg-${i}`)
           .w_full()

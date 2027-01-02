@@ -14,6 +14,7 @@ import { appendEvent, defaultStoreDir, participantIdFor, readIndex } from "../li
 const MAX_TEXT = 4000;
 const DEFAULT_BRIDGE_REF = "grokbot-bridge";
 const DEFAULT_BOT = Object.freeze({ address: "grokbot", name: "Grok Bot", program: "grokbot" });
+
 const KNOWN_BOT_NAMES = new Map([
   ["grokbot", "Grok Bot"],
   ["hal", "HAL"],
@@ -23,12 +24,15 @@ const KNOWN_BOT_NAMES = new Map([
   ["deep-seek", "DeepSeek"],
   ["wingman", "Wingman"],
 ]);
+
 const SAFE_BOT_RE = /^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,31}$/;
 const INBOUND_TAG_RE = /^\[([a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,31})\s+(task|note)\s+([^\]]+)\]\s*(.*)$/is;
+
 // `proj tell` tags: "[from <sender> task:<id> card:<id>] body" and "[fyi from <sender> card:<id>] body".
 const TELL_TAG_RE = /^\[(fyi\s+)?from\s+([^\]\n]+)\]\s*(.*)$/is;
 const TAG_FIELD_RE = /^(?:task|card|project|channel|status):/i;
 const SCOPED_BOT_RE = /^grokbot[/:](.+)$/i;
+
 // Senders that are local agents or tools, not external bots: Leads, Chief channels, terminals.
 const LOCAL_SENDER_RE = /^(?:lead|chief|moshi|hc|human|proj|t\d[0-9a-z]*)$/i;
 
@@ -47,36 +51,46 @@ function titleCaseSlug(slug) {
 export function resolveBot(raw) {
   const label = str(raw).replace(/\s+/g, " ");
   const clean = (SCOPED_BOT_RE.exec(label)?.[1] ?? label).trim();
+
   if (!clean || !SAFE_BOT_RE.test(clean)) return { ...DEFAULT_BOT };
   const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
   if (!slug || slug === "grokbot" || slug === "grok-bot" || slug === "human") return { ...DEFAULT_BOT };
+
   if (slug === DEFAULT_BRIDGE_REF) return { ...DEFAULT_BOT };
   const known = KNOWN_BOT_NAMES.get(slug);
   const name = known || (/[A-Z]/.test(clean) ? clean : titleCaseSlug(slug));
   const address = slug === "seekdeep" ? "seek-deep" : slug === "deep-seek" ? "deepseek" : slug;
+
   return { address, name, program: `grokbot:${address}` };
 }
 
 /** Bot named by a tag, or null when a scoped name ("lead:beta", "vps/t3") is not a bot's. */
 function botFromTag(rawTag) {
   if (!SCOPED_BOT_RE.test(rawTag) && /[/:]/.test(rawTag)) return null;
+
   return resolveBot(rawTag);
 }
 
 function parseTellTag(s) {
   const m = TELL_TAG_RE.exec(s);
+
   if (!m) return null;
   const tokens = m[2].trim().split(/\s+/);
   const firstField = tokens.findIndex((t) => TAG_FIELD_RE.test(t));
   const words = firstField < 0 ? tokens : tokens.slice(0, firstField);
   const sender = words.join(" ");
   const body = m[3].trim();
+
   if (!sender || !body || !SAFE_BOT_RE.test(sender.replace(SCOPED_BOT_RE, "$1")) || LOCAL_SENDER_RE.test(sender)) return null;
+
   // Several words are prose ("[from the meeting]") unless they spell a bot we know.
   if (words.length > 1 && !KNOWN_BOT_NAMES.has(words.join("-").toLowerCase())) return null;
   const bot = botFromTag(sender);
+
   if (!bot) return null;
   const taskId = tokens.find((t) => /^task:./i.test(t))?.slice(5) || null;
+
   return { bot, kind: m[1] ? "note" : "task", taskId, body };
 }
 
@@ -91,15 +105,19 @@ function parseTellTag(s) {
  */
 export function parseInboundBotMessage(rawText) {
   const s = typeof rawText === "string" ? rawText.trim() : "";
+
   if (!s) return null;
   const m = INBOUND_TAG_RE.exec(s);
+
   if (!m) return parseTellTag(s);
   const kind = m[2].toLowerCase();
   const taskId = m[3].trim();
   const body = m[4].trim();
+
   if (!taskId || !body) return null;
 
   const bot = botFromTag(m[1].trim());
+
   return bot ? { bot, kind, taskId, body } : null;
 }
 
@@ -108,7 +126,9 @@ export function formatOut(payload) {
   const id = str(p.task_id);
   const head = [id ? `[${id}]` : "", str(p.status), str(p.agent)].filter(Boolean).join(" ");
   const body = str(p.summary) || str(p.task);
+
   if (head && body) return `${head}: ${body}`;
+
   return head || body;
 }
 
@@ -117,25 +137,34 @@ export function parseCliArgs(argv) {
   let bot = null;
   let bridge = null;
   let afterDash = false;
+
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+
     if (!afterDash && a === "--") {
       afterDash = true;
       continue;
     }
+
     if (!afterDash && (a === "--bot" || a === "--bridge")) {
       const next = argv[i + 1];
+
       if (next !== undefined) {
         if (a === "--bot") bot = next;
         else bridge = next;
         i++;
       }
+
       continue;
     }
+
     if (!afterDash && a.startsWith("--bot=")) { bot = a.slice(6); continue; }
+
     if (!afterDash && a.startsWith("--bridge=")) { bridge = a.slice(9); continue; }
+
     pos.push(a);
   }
+
   return { pos, bot, bridge };
 }
 
@@ -143,7 +172,9 @@ export function parseCliArgs(argv) {
 export function resolveBridge(ref, env = process.env) {
   const target = str(ref) || DEFAULT_BRIDGE_REF;
   const fallback = { address: target, fgPid: null, sessionId: null, name: DEFAULT_BRIDGE_REF, program: "pi", cwd: null, turn: null };
+
   if (env.HERDR_GROKBOT_NO_HC === "1") return fallback;
+
   try {
     const stdout = execFileSync(findRealHc(env), ["get", "--json", target], {
       encoding: "utf8",
@@ -151,9 +182,12 @@ export function resolveBridge(ref, env = process.env) {
       stdio: ["ignore", "pipe", "ignore"],
       env: { ...env, HERDR_CHATS_DISABLE: "1" },
     });
+
     const info = JSON.parse(stdout);
+
     if (!info || typeof info !== "object" || !info.address) return fallback;
     const { isShell, ...terminal } = terminalFromInfo(info, DEFAULT_BRIDGE_REF);
+
     return { ...terminal, program: terminal.program || "pi" };
   } catch {
     return fallback;
@@ -164,6 +198,7 @@ export function resolveBridge(ref, env = process.env) {
 function isAboutTask(rec, taskId) {
   if (rec.meta?.taskId === taskId) return true;
   const tag = typeof rec.text === "string" ? /^\[([^\]\n]*)\]/.exec(rec.text)?.[1] : null;
+
   return Boolean(tag) && (tag === taskId || tag.split(/\s+/).includes(`task:${taskId}`));
 }
 
@@ -175,22 +210,27 @@ export function findBotForTask(storeDir, bridgeId, taskId) {
   if (!storeDir || !bridgeId || !taskId) return null;
   const idx = readIndex(storeDir);
   const candidates = [];
+
   for (const thread of Object.values(idx.threads || {})) {
     if (!thread || (thread.a !== bridgeId && thread.b !== bridgeId)) continue;
     const peerId = thread.a === bridgeId ? thread.b : thread.a;
     const agent = idx.agents?.[peerId];
+
     if (!agent || typeof agent.program !== "string" || !agent.program.startsWith("grokbot:")) continue;
     candidates.push({ thread, agent });
   }
+
   candidates.sort((a, b) => (b.thread.lastAt || 0) - (a.thread.lastAt || 0));
 
   for (const { thread, agent } of candidates) {
     try {
       const raw = fs.readFileSync(path.join(storeDir, "threads", `${thread.id}.jsonl`), "utf8");
       const lines = raw.trim().split("\n");
+
       for (let i = lines.length - 1; i >= 0; i--) {
         try {
           const rec = JSON.parse(lines[i]);
+
           if (rec.from === agent.id && isAboutTask(rec, taskId)) {
             return { address: agent.address || agent.id, name: agent.name || agent.id, program: agent.program };
           }
@@ -198,6 +238,7 @@ export function findBotForTask(storeDir, bridgeId, taskId) {
       }
     } catch { /* missing thread file */ }
   }
+
   return null;
 }
 
@@ -227,24 +268,30 @@ function makeEvent(from, to, text, ts) {
 export function buildEvent(argv, ts = Date.now(), opts = {}) {
   const { pos, bot: cliBot, bridge: cliBridge } = parseCliArgs(argv);
   const [mode, ...rest] = pos;
+
   const bridge = opts.bridge || {
     address: str(cliBridge) || DEFAULT_BRIDGE_REF,
     fgPid: null,
     name: DEFAULT_BRIDGE_REF,
     program: "pi",
   };
+
   const bridgeId = participantIdFor(bridge.address, bridge.fgPid);
   const explicitBot = str(cliBot) || str(opts.bot);
 
   if (mode === "out") {
     let payload;
+
     try { payload = JSON.parse(rest[0]); } catch { return null; }
+
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
     const text = formatOut(payload);
+
     if (!text) return null;
 
     const payloadBot = str(payload.bot) || str(payload.to);
     let bot;
+
     if (explicitBot) bot = resolveBot(explicitBot);
     else if (payloadBot) bot = resolveBot(payloadBot);
     else bot = findBotForTask(opts.storeDir, bridgeId, str(payload.task_id)) || { ...DEFAULT_BOT };
@@ -255,21 +302,29 @@ export function buildEvent(argv, ts = Date.now(), opts = {}) {
   if (mode === "in") {
     if (rest.length === 1) {
       const tagged = parseInboundBotMessage(rest[0]);
+
       if (!tagged) return null;
       const bot = explicitBot ? resolveBot(explicitBot) : tagged.bot;
+
       return makeEvent(bot, bridge, tagged.taskId ? `[${tagged.taskId}] ${tagged.body}` : tagged.body, ts);
     }
+
     const [taskId, ...t] = rest;
     const rawBody = t.join(" ").trim();
+
     if (!rawBody) return null;
     const tagged = parseInboundBotMessage(rawBody);
+
     if (tagged) {
       const bot = explicitBot ? resolveBot(explicitBot) : tagged.bot;
       const id = str(taskId) || tagged.taskId;
+
       return makeEvent(bot, bridge, id ? `[${id}] ${tagged.body}` : tagged.body, ts);
     }
+
     const bot = explicitBot ? resolveBot(explicitBot) : { ...DEFAULT_BOT };
     const id = str(taskId);
+
     return makeEvent(bot, bridge, id ? `[${id}] ${rawBody}` : rawBody, ts);
   }
 
@@ -279,6 +334,7 @@ export function buildEvent(argv, ts = Date.now(), opts = {}) {
 function main() {
   // `proj reply` sends through grokbot-send with logging off and logs the reply itself.
   if (process.env.HERDR_CHATS_DISABLE === "1") process.exit(0);
+
   try {
     const argv = process.argv.slice(2);
     const { pos, bridge: cliBridge, bot: cliBot } = parseCliArgs(argv);
@@ -289,16 +345,21 @@ function main() {
     const defaultRef = mode === "out" && termId && termId.toLowerCase() !== "human" ? termId : DEFAULT_BRIDGE_REF;
     const bridge = resolveBridge(cliBridge || str(process.env.HERDR_GROKBOT_BRIDGE) || defaultRef, process.env);
     const storeDir = defaultStoreDir();
+
     const ev = buildEvent(argv, Date.now(), {
       bridge,
       bot: cliBot || process.env.HERDR_GROKBOT_BOT || "",
       storeDir,
     });
+
     if (ev) appendEvent(storeDir, ev);
   } catch { /* never break the caller */ }
+
   process.exit(0);
 }
 
 let isMain = false;
+
 try { isMain = fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { /* ignore */ }
+
 if (isMain) main();

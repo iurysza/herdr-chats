@@ -99,6 +99,7 @@ export const nextCommand = async () => "";
 `;
 
 const fake = { "gpui-kit": gpuiKitSrc, "gpui-base": gpuiBaseSrc, herdr: herdrSrc };
+
 registerHooks({
   resolve: (s, c, next) => (fake[s] ? { url: `ls-host:${s}`, shortCircuit: true } : next(s, c)),
   load: (u, c, next) => (u.startsWith("ls-host:") ? { format: "module", source: fake[u.slice(8)], shortCircuit: true } : next(u, c)),
@@ -110,6 +111,7 @@ const { theme } = await import("herdr");
 
 const t = theme();
 const font = "JetBrains Mono";
+
 const K = {
   MOD: "mods/nexus-chats",
   alpha: (hex, a) => `${hex}${a}`,
@@ -121,10 +123,13 @@ const K = {
 
 function findAll(node, pred, out = []) {
   if (!node || typeof node !== "object") return out;
+
   if (pred(node)) out.push(node);
+
   if (Array.isArray(node._children)) {
     for (const c of node._children) findAll(c, pred, out);
   }
+
   return out;
 }
 
@@ -139,6 +144,7 @@ test("sectionLabel reserves right-aligned tabular count slot", () => {
 test("list rows keep constant font_medium across active/inactive selection and reserve right-aligned timestamps", () => {
   const v = new Chats();
   v.init({}, { focus_handle: () => ({}) });
+
   const peer = {
     threadId: "t1--t2",
     peerName: "Sync Queue",
@@ -151,6 +157,7 @@ test("list rows keep constant font_medium across active/inactive selection and r
     lastAt: Date.now() - 120_000,
     count: 3,
   };
+
   for (const active of [true, false]) {
     v.peerCursorId = active ? "t1--t2" : "other";
     const row = v.renderPeerRow(t, font, peer, Date.now());
@@ -167,6 +174,7 @@ test("list rows keep constant font_medium across active/inactive selection and r
 
 test("threadHeader always renders chats-hdr-inspect slot (disabled when hasMessages is false)", () => {
   const view = { hot: null, inspecting: false, setHot() {}, toggleInspector() {}, jumpTo() {} };
+
   const baseArgs = {
     mode: "peers",
     me: { address: "t1", name: "Lead", programKey: "pi" },

@@ -40,27 +40,34 @@ const PROSE_COLON_WORDS = new Set([
 function normalizeStatusToken(raw) {
   if (!raw || typeof raw !== "string") return null;
   const hit = STATUS_SPEC[raw.trim().toLowerCase()];
+
   return hit ? { status: hit.label, statusTone: hit.tone } : null;
 }
 
 function splitOptionalSenderPrefix(rest) {
   const m = /^([^:\n/]{2,40}):\s+([\s\S]+)$/.exec(rest);
+
   if (!m) return { senderLabel: null, body: rest };
   const candidate = m[1].trim();
   const body = m[2].trim();
+
   if (!candidate || !body) return { senderLabel: null, body: rest };
+
   if (/^https?$/i.test(candidate) || PROSE_COLON_WORDS.has(candidate.toLowerCase())) {
     return { senderLabel: null, body: rest };
   }
+
   // Must look like a sender name (at most 5 words, no trailing punctuation like ';', '(', or URLs).
   if (candidate.split(/\s+/).length > 5 || /[;{}[\]()<>]/.test(candidate)) {
     return { senderLabel: null, body: rest };
   }
+
   return { senderLabel: candidate, body };
 }
 
 // A leading `[bracket]` followed by whitespace, never a `[label](url)` markdown link.
 const TAG_HEAD_RE = /^\[([^\]\n]{1,96})\]\s+([\s\S]+)$/;
+
 // A reply that says where its request came from outgrows that limit, so this exact shape alone may run to 240 characters.
 const ORIGIN_REPLY_RE = /^\[(?=[^\]\n]{1,240}\])(reply [^\s\]]+ task:[^\s\]]+ origin:[A-Za-z0-9][A-Za-z0-9._:/@-]{0,63} status:[A-Za-z_-]+)\]\s+([\s\S]+)$/;
 
@@ -78,16 +85,20 @@ export function parseStructuredMessage(text) {
   const raw = typeof text === "string" ? text : "";
   const plain = { structured: false, tag: null, status: null, statusTone: null, senderLabel: null, cardId: null, body: raw };
   const trimmed = raw.trim();
+
   if (!trimmed.startsWith("[")) return plain;
 
   const head = TAG_HEAD_RE.exec(trimmed) || ORIGIN_REPLY_RE.exec(trimmed);
+
   if (!head) return plain;
   const bracket = head[1].trim();
   let rest = head[2].trim();
+
   if (!bracket || !rest) return plain;
 
   // Pattern E: `[crew <role> run:<id> ...]` and `[crew follow-up <id>]`: name the role, not the run.
   const crew = /^crew\s+(?:(follow-up)\s+\S+$|(\S+)\s+(?:\S+\s+)*?run:\S+)/i.exec(bracket);
+
   if (crew) return { ...plain, structured: true, tag: `crew ${crew[1] || crew[2]}`, body: rest };
 
   // Pattern B: `[reply agent-infra task:slug status:done]`, `[from chief task:slug card:crd_...]` or `[fyi from chief ...]`
@@ -98,15 +109,19 @@ export function parseStructuredMessage(text) {
     let statusTone = null;
     let cardId = null;
     let origin = null;
+
     for (let i = 1; i < tokens.length; i++) {
       const tok = tokens[i];
+
       if (tok.startsWith("task:")) tag = tok.slice(5) || tag;
       else if (tok.startsWith("status:")) {
         const st = normalizeStatusToken(tok.slice(7));
+
         if (st) { status = st.status; statusTone = st.statusTone; }
       } else if (tok.startsWith("card:")) cardId = tok.slice(5) || cardId;
       else if (!origin) origin = tok;
     }
+
     return {
       structured: true,
       tag: tag || origin || bracket,
@@ -126,16 +141,20 @@ export function parseStructuredMessage(text) {
   // Pattern C: `[agent-infra] crd_... (t2ws) body` or `[agent-infra] (t2ws) body`
   const cardMatch = /^(crd_[A-Za-z0-9_-]+)\s+([\s\S]+)$/.exec(rest);
   let cardId = null;
+
   if (cardMatch) {
     cardId = cardMatch[1];
     rest = cardMatch[2].trim();
   }
+
   const termMatch = /^\(([a-z0-9][a-z0-9._-]{1,24})\)\s+([\s\S]+)$/i.exec(rest);
+
   if (cardId || termMatch) {
     const senderLabel = termMatch ? termMatch[1] : null;
     const afterTerm = termMatch ? termMatch[2].trim() : rest;
     const firstWord = /^([A-Za-z][A-Za-z0-9_-]{1,18})\s+([\s\S]+)$/.exec(afterTerm);
     const st = firstWord ? normalizeStatusToken(firstWord[1]) : null;
+
     return {
       structured: true,
       tag: bracket,
@@ -149,11 +168,14 @@ export function parseStructuredMessage(text) {
 
   // Pattern A: `[topic-slug] done|needs-iury|blocked|working|... [Sender:] body`
   const stMatch = /^([A-Za-z][A-Za-z0-9_-]{1,18})\s+([\s\S]+)$/.exec(rest);
+
   if (stMatch) {
     const st = normalizeStatusToken(stMatch[1]);
+
     if (st) {
       const afterSt = stMatch[2].trim();
       const { senderLabel, body } = splitOptionalSenderPrefix(afterSt);
+
       return {
         structured: true,
         tag: bracket,
@@ -168,6 +190,7 @@ export function parseStructuredMessage(text) {
 
   // Pattern D: `[bot task id] body` or `[topic-slug] Sender: body`
   const { senderLabel, body } = splitOptionalSenderPrefix(rest);
+
   return {
     structured: true,
     tag: bracket,
@@ -185,6 +208,7 @@ export function parseStructuredMessage(text) {
  */
 export function liveFingerprint(liveMap) {
   const parts = [];
+
   for (const [addr, l] of liveMap || []) {
     const prog = l?.program;
     parts.push([
@@ -193,6 +217,7 @@ export function liveFingerprint(liveMap) {
       prog ? `${prog.key ?? ""}:${prog.icon ?? ""}:${prog.tint ? 1 : 0}:${prog.agent ? 1 : 0}:${prog.shell ? 1 : 0}` : "",
     ].join("\u0001"));
   }
+
   return parts.join("\u0002");
 }
 
@@ -200,7 +225,9 @@ export function liveFingerprint(liveMap) {
 export function seenFingerprint(seen) {
   if (!seen || typeof seen !== "object") return "";
   let s = "";
+
   for (const k in seen) s += `${k}=${seen[k]};`;
+
   return s;
 }
 
@@ -214,6 +241,7 @@ const messageViews = new WeakMap();
 export function messageView(m) {
   if (!m || typeof m !== "object") return null;
   let v = messageViews.get(m);
+
   if (v) return v;
   const text = typeof m.text === "string" ? m.text : "";
   const parsed = parseStructuredMessage(text);
@@ -227,10 +255,12 @@ export function messageView(m) {
     clip,
     blocks(expanded) {
       if (!clip.truncated || expanded) return fullBlocks ?? (fullBlocks = parseMessageBlocks(clip.full));
+
       return previewBlocks ?? (previewBlocks = parseMessageBlocks(clip.preview));
     },
   };
   messageViews.set(m, v);
+
   return v;
 }
 
@@ -240,10 +270,13 @@ const previewMemo = new Map();
 export function cleanPreviewMemo(text) {
   const key = typeof text === "string" ? text : String(text ?? "");
   const hit = previewMemo.get(key);
+
   if (hit) return hit;
   const v = cleanPreview(key);
   previewMemo.set(key, v);
+
   if (previewMemo.size > 1024) previewMemo.delete(previewMemo.keys().next().value);
+
   return v;
 }
 
@@ -251,6 +284,7 @@ export function cleanPreviewMemo(text) {
 export function cleanPreview(text) {
   const parsed = parseStructuredMessage(text);
   const body = (parsed.body || "").replace(/\s+/g, " ").trim();
+
   return {
     text: body || String(text || "").replace(/\s+/g, " ").trim(),
     tag: parsed.tag,
@@ -262,13 +296,19 @@ export function cleanPreview(text) {
 /** True when `curr` continues a consecutive sender burst from `prev` within `windowMs` on the same calendar day. */
 export function isSameSenderBurst(prev, curr, bounds, windowMs = BURST_WINDOW_MS) {
   if (!prev || !curr) return false;
+
   if (formatDayFast(prev.ts, bounds) !== formatDayFast(curr.ts, bounds)) return false;
+
   if (Boolean(prev.outbound) !== Boolean(curr.outbound)) return false;
   const prevSender = prev.from || prev.fromName || "";
   const currSender = curr.from || curr.fromName || "";
+
   if (!prevSender || prevSender !== currSender) return false;
+
   if (Math.abs((Number(curr.ts) || 0) - (Number(prev.ts) || 0)) >= windowMs) return false;
+
   if (Array.isArray(prev.wakes) && prev.wakes.length > 0) return false;
+
   return true;
 }
 
@@ -278,10 +318,12 @@ export function annotateMessageBursts(messages, bounds, windowMs = BURST_WINDOW_
   const days = messages.map((m) => formatDayFast(m.ts, bounds));
   const out = [];
   let lastDay = "";
+
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
     const day = days[i];
     const dayBreak = Boolean(day && day !== lastDay);
+
     if (dayBreak) lastDay = day;
     const prev = i > 0 ? messages[i - 1] : null;
     const next = i + 1 < messages.length ? messages[i + 1] : null;
@@ -297,6 +339,7 @@ export function annotateMessageBursts(messages, bounds, windowMs = BURST_WINDOW_
       isLastInBurst: !sameAsNext,
     });
   }
+
   return out;
 }
 
@@ -304,10 +347,13 @@ export function annotateMessageBursts(messages, bounds, windowMs = BURST_WINDOW_
 export function clipLongMessage(text, { maxChars = LONG_MSG_CHARS, maxLines = LONG_MSG_LINES } = {}) {
   const full = typeof text === "string" ? text : "";
   const lines = full.split("\n");
+
   if (full.length <= maxChars && lines.length <= maxLines) {
     return { truncated: false, preview: full, full, totalLines: lines.length, hiddenLines: 0, hiddenChars: 0 };
   }
+
   let candidate = lines.length > maxLines ? lines.slice(0, maxLines).join("\n") : full;
+
   if (candidate.length > maxChars) {
     const slice = candidate.slice(0, maxChars);
     const breakAt = Math.max(slice.lastIndexOf("\n"), slice.lastIndexOf(" "));
@@ -315,8 +361,10 @@ export function clipLongMessage(text, { maxChars = LONG_MSG_CHARS, maxLines = LO
   } else {
     candidate = candidate.replace(/\s+$/, "");
   }
+
   const hiddenChars = Math.max(0, full.length - candidate.length);
   const hiddenLines = Math.max(0, lines.length - candidate.split("\n").length);
+
   return {
     truncated: hiddenChars > 12 || hiddenLines > 0,
     preview: `${candidate}…`,
@@ -329,10 +377,15 @@ export function clipLongMessage(text, { maxChars = LONG_MSG_CHARS, maxLines = LO
 
 function isSectionHeadingLine(trimmed) {
   if (!trimmed || trimmed.length > 84) return false;
+
   if (/^#{1,4}\s+\S/.test(trimmed)) return true;
+
   if (!trimmed.endsWith(":")) return false;
+
   if (/^[-*•]\s/.test(trimmed) || /^\d+\.\s/.test(trimmed)) return false;
+
   if (/:\/\//.test(trimmed) || /\.\s/.test(trimmed)) return false;
+
   // Require at least one letter so bare timestamps or symbols don't become headings.
   return /[A-Za-z]/.test(trimmed);
 }
@@ -346,6 +399,7 @@ function isSectionHeadingLine(trimmed) {
  */
 export function parseMessageBlocks(text) {
   const raw = typeof text === "string" ? text : "";
+
   if (!raw.trim()) return [];
   const blocks = [];
   let para = [];
@@ -357,48 +411,60 @@ export function parseMessageBlocks(text) {
     blocks.push({ kind: "paragraph", text: para.join("\n") });
     para = [];
   };
+
   const flushBullets = () => {
     if (!bullets.length) return;
     blocks.push({ kind: "bullets", items: bullets });
     bullets = [];
   };
+
   const flushOrdered = () => {
     if (!ordered.length) return;
     blocks.push({ kind: "ordered", items: ordered });
     ordered = [];
   };
+
   const flushAll = () => { flushPara(); flushBullets(); flushOrdered(); };
 
   for (const line of raw.split("\n")) {
     const trimmed = line.trim();
+
     if (!trimmed) {
       flushAll();
       continue;
     }
+
     const bullet = /^\s*[-*•]\s+(.+)$/.exec(line);
+
     if (bullet) {
       flushPara();
       flushOrdered();
       bullets.push(bullet[1].trim());
       continue;
     }
+
     const num = /^\s*(\d+)\.\s+(.+)$/.exec(line);
+
     if (num) {
       flushPara();
       flushBullets();
       ordered.push({ num: num[1], text: num[2].trim() });
       continue;
     }
+
     if (isSectionHeadingLine(trimmed)) {
       flushAll();
       blocks.push({ kind: "heading", text: trimmed.replace(/^#{1,4}\s+/, "") });
       continue;
     }
+
     flushBullets();
     flushOrdered();
     para.push(line);
   }
+
   flushAll();
+
   return blocks;
 }
 
@@ -406,12 +472,16 @@ export function parseMessageBlocks(text) {
 export function formatRelativeTime(ts, now = Date.now()) {
   if (!Number.isFinite(ts) || ts <= 0) return "";
   const diff = now - ts;
+
   if (diff >= 0 && diff < 60_000) return "now";
+
   if (diff >= 0 && diff < 3_600_000) return `${Math.floor(diff / 60_000)}m`;
   const bounds = dayBounds(now);
+
   if (ts >= bounds.todayStart && ts < bounds.tomorrowStart) {
     return diff >= 0 ? `${Math.max(1, Math.floor(diff / 3_600_000))}h` : formatClock(ts);
   }
+
   return formatDayFast(ts, bounds);
 }
 
@@ -422,6 +492,7 @@ export function threadHeaderMeta({ mode, row = null, me = null, peer = null, jum
   const activeMe = me || row?.me || null;
   const external = Boolean(activePeer?.external || row?.external);
   const closed = Boolean(activePeer?.exited);
+
   const peerLiveNow = Boolean(
     activePeer &&
     !closed &&
@@ -430,9 +501,11 @@ export function threadHeaderMeta({ mode, row = null, me = null, peer = null, jum
     activePeer.peerAddress !== "human" &&
     (!live || live.has(activePeer.peerAddress)),
   );
+
   // Only expose jump/peek when the target peer terminal is actually live right now (never for closed workers or bots).
   const jumpAddress = peerLiveNow ? activePeer.peerAddress : null;
   const pair = mode === "local" && !external && activeMe?.name;
+
   return {
     title: !activePeer ? (row?.title || "Chat") : pair ? `${activeMe.name} ↔ ${activePeer.peerName}` : activePeer.peerName,
     jumpAddress,

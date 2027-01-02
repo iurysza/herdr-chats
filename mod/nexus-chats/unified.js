@@ -23,6 +23,7 @@ import {
 } from "./unified-blocks.js";
 
 export * from "./unified-blocks.js";
+
 export * from "./unified-chrome.js";
 
 /** Which terminal a message woke, under it; a press goes there while it is live. */
@@ -44,6 +45,7 @@ function wakeReceipt(view, t, K, w, id, alive) {
         .on_click((_e, cx) => { cx.stop_propagation(); view.jumpTo(w.address, cx); }),
     )
     .child(`Woke ${w.name || w.address || "a terminal"}`);
+
   return alive ? K.stop(view, t, id, el, RADIUS.sm, { act: (cx) => view.jumpTo(w.address, cx) }) : el;
 }
 
@@ -60,9 +62,11 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     const loadMore = (cx) => {
       const willClear = hiddenCount <= DEFAULT_MSG_WINDOW;
       view.msgWindow += DEFAULT_MSG_WINDOW;
+
       if (willClear && view.kbFocus) view.listFocus?.focus();
       cx.notify();
     };
+
     view.stopScrollIndex?.set("chats-remote-earlier", items.length);
     items.push(
       h_flex()
@@ -98,6 +102,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     const bodyText = mv.bodyText;
     const headerStrip = structuredHeaderStrip(t, parsed);
     const expandKey = `${thread?.id || "remote"}:${m.id || i}`;
+
     if (mv.clip.truncated) expandKeys.set(m.id, expandKey);
     const cardBg = messageFill(t, K, outbound, selected);
     const metaRow = sameAsPrev ? null : messageMeta(t, name, m.ts, Boolean(m.isUrgent));
@@ -107,9 +112,11 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     const clockText = formatClock(m.ts);
     const msgSummary = cleanPreviewMemo(bodyText).text.slice(0, 80);
     const msgLabel = [`Message from ${name}`, clockText || null, msgSummary || null].filter(Boolean).join(" · ");
+
     if (mv.clip.truncated) {
       view.stopScrollIndex?.set(`chats-expand-${expandKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`, msgItemIdx);
     }
+
     m.wakes.forEach((_w, j) => view.stopScrollIndex?.set(`chats-wake-${i}-${j}`, msgItemIdx));
 
     const cardEl = v_flex()
@@ -133,12 +140,14 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
       .when(Boolean(m.partial), (el) =>
         el.child(div().mt(6).text_size(TEXT.label).text_color(t.dim).child("First line only")),
       );
+
     const card = K.stop(view, t, msgStopId, cardEl, RADIUS.lg, {
       role: "button",
       label: msgLabel,
       selected,
       act: (cx) => {
         view.selMsgId = m.id;
+
         if (mv.clip.truncated) view.toggleExpandMessage(expandKey, cx);
         else cx.notify();
       },
@@ -191,6 +200,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
 export function inspector(view, t, font, K, message, thread, live) {
   const rows = provenanceRows(message, thread, view.index);
   const file = rawEventFile(view.storeDir, message);
+
   const allRows = [
     ...rows.map((r, i) => ({
       id: `r-${i}`,
@@ -223,6 +233,7 @@ export function inspector(view, t, font, K, message, thread, live) {
             .children(
               allRows.map((r) => {
                 const rowId = `chats-prov-${r.id}`;
+
                 const rowEl = h_flex()
                   .id(rowId)
                   .w_full()
@@ -261,6 +272,7 @@ export function inspector(view, t, font, K, message, thread, live) {
                         .child(String(r.value)),
                     ),
                   );
+
                 return r.act ? K.stop(view, t, rowId, rowEl, RADIUS.sm, { role: "button", label: r.ariaLabel, act: r.act }) : rowEl;
               }),
             ),

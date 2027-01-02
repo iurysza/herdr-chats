@@ -147,6 +147,7 @@ export default class Chats extends View {
     this.asyncCx = null;
 
     if (checking()) return;
+
     // Overlay: take the keyboard on mount. Panel: watch for ⌘2 / ⌃Tab requests from init, since a hidden copy isn't redrawn.
     if (p?.overlay) cx.timer.after(0, () => this.listFocus.focus());
     else this.timers.push(watchPanelFocus(this, "chats", cx, () => this.listFocus));
@@ -158,9 +159,12 @@ export default class Chats extends View {
     const ui = uiSurface({ mod: "nexus-chats", read: () => this.uiRead() });
     cx.spawn(async (acx) => {
       this.asyncCx = acx;
+
       while (!this.closed) {
         const c = await nextCommand();
+
         if (this.closed) return;
+
         if (ui(c, acx)) continue;
         this.onCommand(c, acx);
       }
@@ -187,12 +191,14 @@ export default class Chats extends View {
 
   async applyChanges(acx, needIndex, threads) {
     const activeChanged = Boolean(this.selectedThreadId && threads.has(this.selectedThreadId));
+
     if (needIndex) await this.reloadIndex(acx, activeChanged);
     else if (activeChanged) await this.refreshThreadFromDisk(this.selectedThreadId, acx);
   }
 
   async flushPending(acx) {
     const pend = this.pending;
+
     if (!pend || this.closed) return;
     this.pending = null;
     await this.applyChanges(acx, pend.index, pend.threads);
@@ -200,13 +206,21 @@ export default class Chats extends View {
 
   async close() {
     this.closed = true;
+
     for (const t of this.timers) { try { t?.cancel(); } catch { /* ignore */ } }
+
     this.timers = [];
+
     try { this.folderWatch?.cancel(); } catch { /* ignore */ }
+
     stopsEnd(this);
+
     try { this.listFocus?.release(); } catch { /* ignore */ }
+
     try { this.scroll?.release(); } catch { /* ignore */ }
+
     try { this.listScroll?.release(); } catch { /* ignore */ }
+
     if (!checking()) {
       await sh('for f in "$1"/"$2"-*; do [ ! -f "$f" ] || rm -f "$f"; done', [`${appHome()}/${IMAGE_CACHE}`, this.cacheId]).catch(() => {});
     }
@@ -219,14 +233,17 @@ export default class Chats extends View {
   putThreadCache(threadId, entry) {
     if (this.threadCache.has(threadId)) this.threadCache.delete(threadId);
     this.threadCache.set(threadId, entry);
+
     if (this.threadCache.size > MAX_CACHED_THREADS) {
       const oldest = this.threadCache.keys().next().value;
+
       if (oldest) this.threadCache.delete(oldest);
     }
   }
 
   runAsync(cx, fn) {
     if (this.closed) return;
+
     if (typeof cx?.spawn === "function") {
       cx.spawn((acx) => fn(acx));
     } else {
@@ -236,12 +253,15 @@ export default class Chats extends View {
 
   notifyAsync(cx) {
     if (this.closed) return;
+
     try {
       if (cx && typeof cx.spawn !== "function" && typeof cx.notify === "function") {
         cx.notify();
+
         return;
       }
     } catch { /* fall through to persistent asyncCx */ }
+
     try {
       this.asyncCx?.notify();
     } catch { /* ignore */ }
@@ -250,9 +270,11 @@ export default class Chats extends View {
   /** `compute()` once per distinct `key` (a string): render and key handlers ask for the same derived data many times. */
   memoize(name, key, compute) {
     const hit = this.memo.get(name);
+
     if (hit && hit.key === key) return hit.value;
     const value = compute();
     this.memo.set(name, { key, value });
+
     return value;
   }
 
@@ -260,12 +282,14 @@ export default class Chats extends View {
   liveSnapshot() {
     const live = liveTerminalMap(this.fgPids);
     const key = liveFingerprint(live);
+
     return this.memoize("live", key, () => ({ live, key }));
   }
 
   seenSnapshot() {
     const seen = shared(SEEN_KEY) ?? {};
     const key = seenFingerprint(seen);
+
     return this.memoize("seen", key, () => ({ seen, key }));
   }
 
@@ -274,6 +298,7 @@ export default class Chats extends View {
     if (!this.lastAgent) return [];
     const { live, key: liveKey } = snap?.live ?? this.liveSnapshot();
     const { seen, key: seenKey } = snap?.seen ?? this.seenSnapshot();
+
     return this.memoize("peers", `${this.indexGen}|${this.lastAgent}|${liveKey}|${seenKey}`, () =>
       peersForAgent(this.index, this.lastAgent, live, seen));
   }
@@ -283,6 +308,7 @@ export default class Chats extends View {
     const { live, key: liveKey } = snap?.live ?? this.liveSnapshot();
     const { seen, key: seenKey } = snap?.seen ?? this.seenSnapshot();
     const minute = Math.floor(Date.now() / 60_000);
+
     return this.memoize("localRows", `${this.indexGen}|${this.lastAgent}|${liveKey}|${seenKey}|${minute}`, () =>
       localRows(this.index, live, seen, { focusAddress: this.lastAgent }));
   }
@@ -294,10 +320,12 @@ export default class Chats extends View {
   annotatedWindow(messages, limit) {
     const todayStart = dayBounds(Date.now()).todayStart;
     const c = this.annotatedCache;
+
     if (c && c.messages === messages && c.limit === limit && c.todayStart === todayStart) return c.value;
     const { visible, hiddenCount } = windowMessages(messages, limit);
     const value = { visible, hiddenCount, annotated: annotateMessageBursts(visible, dayBounds(Date.now())) };
     this.annotatedCache = { messages, limit, todayStart, value };
+
     return value;
   }
 
@@ -306,6 +334,7 @@ export default class Chats extends View {
     const { live, key: liveKey } = snap?.live ?? this.liveSnapshot();
     const { seen, key: seenKey } = snap?.seen ?? this.seenSnapshot();
     const minute = Math.floor(Date.now() / 60_000);
+
     return this.memoize("sections", `${this.indexGen}|${this.lastAgent}|${liveKey}|${seenKey}|${minute}`, () =>
       computerSections(this.index, live, seen, { focusAddress: this.lastAgent }));
   }
@@ -332,19 +361,24 @@ export default class Chats extends View {
 
   togglePeerSection(id, cx) {
     const wasFolded = this.foldedPeers.delete(id);
+
     if (!wasFolded) {
       this.foldedPeers.add(id);
+
       if (this.kbFocus) {
         const cur = this.onStop?.();
+
         if (cur && cur.startsWith("chats-row-")) {
           const threadId = cur.slice("chats-row-".length);
           const sec = this.peerSections(this.currentPeers()).find((s) => s.id === id);
+
           if (sec?.peers?.some((p) => p.threadId === threadId)) {
             this.focusStop?.(`chats-section-${id}`, cx);
           }
         }
       }
     }
+
     cx.notify();
   }
 
@@ -361,11 +395,13 @@ export default class Chats extends View {
   movePeerCursor(delta, cx) {
     const peers = this.currentPeers();
     const flat = this.visiblePeers(peers);
+
     if (!flat.length) return;
     const at = flat.findIndex((p) => p.threadId === this.peerCursorId);
     const next = flat[Math.min(flat.length - 1, Math.max(0, (at < 0 ? 0 : at) + delta))];
     this.peerCursorId = next.threadId;
     const child = this.peerRowIndex.get(next.threadId);
+
     if (child !== undefined) this.scroll.scroll_to_item(child);
     this.focusStop?.(`chats-row-${next.threadId}`, cx);
     cx.notify();
@@ -374,13 +410,16 @@ export default class Chats extends View {
   toggleSelectedMessageExpand(cx) {
     const targetId = this.selMsgId || this.visibleMsgIds[this.visibleMsgIds.length - 1] || null;
     const key = targetId ? this.visibleMsgExpandKeys.get(targetId) : null;
+
     if (!key) return false;
     this.toggleExpandMessage(key, cx);
+
     return true;
   }
 
   computerRows() {
     const sections = this.currentSections();
+
     return { sections, flat: flattenSections(sections, this.localOpen) };
   }
 
@@ -396,6 +435,7 @@ export default class Chats extends View {
 
   toggleExpandMessage(key, cx) {
     if (!key) return;
+
     if (this.expandedMsgs.has(key)) this.expandedMsgs.delete(key);
     else this.expandedMsgs.add(key);
     cx.notify();
@@ -404,9 +444,11 @@ export default class Chats extends View {
   toggleInspector(cx) {
     if (this.messages.length === 0) return;
     this.inspecting = !this.inspecting;
+
     if (this.kbFocus) {
       if (!this.focusStop("chats-hdr-inspect", cx)) this.listFocus.focus();
     }
+
     cx.notify();
   }
 
@@ -414,9 +456,11 @@ export default class Chats extends View {
 
   closeInspector(cx) {
     this.inspecting = false;
+
     if (this.kbFocus) {
       if (!this.focusStop("chats-hdr-inspect", cx)) this.listFocus.focus();
     }
+
     cx.notify();
   }
 
@@ -433,14 +477,19 @@ export default class Chats extends View {
   stepPeer(delta, cx) {
     if (this.currentScope() === SCOPE_COMPUTER) {
       this.moveCursor(delta, cx);
+
       if (this.openId && this.cursorId !== this.openId) this.openThread(this.cursorId, cx);
+
       return;
     }
+
     // The list's order, folded sections included: the open thread may sit in one.
     const peers = flattenPeerSections(this.peerSections(this.currentPeers()));
+
     if (peers.length <= 1) return;
     const idx = Math.max(0, peers.findIndex((p) => p.threadId === this.selectedThreadId));
     const next = peers[(idx + delta + peers.length) % peers.length];
+
     if (next) this.selectThread(next.threadId, cx);
   }
 
@@ -454,23 +503,31 @@ export default class Chats extends View {
   onKey(e, cx, activePeer, ui) {
     const k = String(e.key || "").toLowerCase();
     const computer = ui.scope === SCOPE_COMPUTER;
+
     // ⌘↵ jumps to the terminal behind what is selected.
     if (e.keystroke === "cmd-enter") {
       const target = ui.mode === "list" || (ui.mode === "peers" && ui.showList) ? ui.cursorJump : ui.jump;
+
       if (target) this.jumpTo(target, cx);
       cx.stop_propagation();
+
       return;
     }
+
     // Single-letter actions only on a bare key: ⌘A, ⌃⌥P and the like belong to the keymap, not to Chats.
     if (k !== "escape" && chordHeld(e.modifiers)) return;
+
     if (k === "tab") {
       this.kbFocus = true;
       topUpStops(this, cx);
+
       return;
     }
+
     this.kbFocus = true;
     topUpStops(this, cx);
     const done = () => cx.stop_propagation();
+
     if (k === "escape") {
       // Esc backs out one level at a time: inspector, open thread, then the panel.
       if (this.inspecting) this.toggleInspector(cx);
@@ -478,26 +535,36 @@ export default class Chats extends View {
       else if (!computer && !ui.showList && ui.canBackToPeerList) {
         this.backToPeerList(cx);
       } else this.leavePanel();
+
       return done();
     }
+
     if (k === "s" || k === "m") {
       this.setScope(otherScope(ui.scope), cx);
+
       return done();
     }
+
     const inThread = ui.mode === "remote" || ui.mode === "local" || (ui.mode === "peers" && !ui.showList);
+
     if (k === "i" && inThread && this.messages.length > 0) {
       this.toggleInspector(cx);
+
       return done();
     }
+
     if (this.inspecting) return;
     const step = k === "down" || k === "j" ? 1 : k === "up" || k === "k" ? -1 : 0;
+
     if (ui.mode === "list") {
       if (step) this.moveCursor(step, cx);
       else if (k === "enter" || k === "space") this.openThread(this.cursorId, cx);
       else if (k === "l") this.toggleLocal(cx);
       else return;
+
       return done();
     }
+
     if (ui.mode === "peers" && ui.showList) {
       if (step) this.movePeerCursor(step, cx);
       else if ((k === "enter" || k === "space") && this.peerCursorId) this.selectThread(this.peerCursorId, cx);
@@ -506,19 +573,26 @@ export default class Chats extends View {
       else if (k === "o") this.togglePeerSection("others", cx);
       else if (k === "a" && this.peerCursorId) this.selectThread(this.peerCursorId, cx);
       else return;
+
       return done();
     }
+
     if (inThread) {
       if (step) {
         this.moveMessage(step, cx);
+
         return done();
       }
+
       if ((k === "enter" || k === "space") && this.toggleSelectedMessageExpand(cx)) {
         return done();
       }
+
       if (ui.mode === "remote") return;
     }
+
     if (k === "a" && computer) return;
+
     if (k === "a") {
       this.backToPeerList(cx);
       cx.stop_propagation();
@@ -536,6 +610,7 @@ export default class Chats extends View {
     this.kbFocus = true;
     topUpStops(this, cx);
     const id = onStop(this);
+
     if (id) this.syncFocusTarget(id);
     cx.notify();
   }
@@ -544,6 +619,7 @@ export default class Chats extends View {
 
   setHot(id, on, cx) {
     const next = on ? id : (this.hot === id ? null : this.hot);
+
     if (next === this.hot) return;
     this.hot = next;
     cx.notify();

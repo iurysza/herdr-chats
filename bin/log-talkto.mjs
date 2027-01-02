@@ -13,7 +13,9 @@ import { handleTalkToPayload } from "../lib/talkto.mjs";
 try {
   if (process.env.HERDR_CHATS_DISABLE !== "1") {
     const raw = fs.readFileSync(0, "utf8");
+
     if (raw.trim()) handleTalkToPayload(defaultStoreDir(), JSON.parse(raw));
   }
 } catch { /* never break the caller */ }
+
 process.exit(0);

@@ -20,6 +20,7 @@ const isHuman = (v) => addressOfParticipant(v).toLowerCase() === "human";
 
 function parseTs(v) {
   const n = Number(v) || (typeof v === "string" ? Date.parse(v) : 0);
+
   return Number.isFinite(n) && n > 0 ? n : Date.now();
 }
 
@@ -30,18 +31,23 @@ async function resolveEndpoint(endpoint, realHc) {
   const bot = str(endpoint.bot);
   const actor = str(endpoint.actor);
   const ref = terminal || bot || actor;
+
   if (!ref || isHuman(ref)) return null;
 
   if (terminal) {
     const live = await queryTerminal(realHc, terminal);
+
     if (live?.isShell || (live && isHuman(live.address))) return null;
+
     return live || {
       address: addressOfParticipant(terminal),
       name: str(endpoint.name) || terminal,
       program: str(endpoint.program) || null,
     };
   }
+
   if (bot) return resolveBot(bot);
+
   return {
     address: addressOfParticipant(sanitizeId(actor)),
     fgPid: null,
@@ -54,18 +60,22 @@ async function main() {
   if (process.env.HERDR_CHATS_DISABLE === "1" || tty.isatty(0)) return;
   const input = JSON.parse(fs.readFileSync(0, "utf8"));
   const text = typeof input?.text === "string" ? input.text.trim() : "";
+
   if (!text) return;
 
   const realHc = findRealHc(process.env);
   let [from, to] = await Promise.all([resolveEndpoint(input.from, realHc), resolveEndpoint(input.to, realHc)]);
+
   if (!from || !to) return;
 
   const storeDir = defaultStoreDir();
   const taskId = str(input.meta?.taskId);
+
   // A reply addressed to the generic bot goes back to whichever named bot sent the task.
   if (str(input.to.bot) && !str(input.to.terminal) && to.program === "grokbot" && taskId) {
     to = findBotForTask(storeDir, participantIdFor(from.address, from.fgPid), taskId) || to;
   }
+
   if (!from.address || !to.address || from.address === to.address) return;
 
   const id = str(input.id);
@@ -100,4 +110,5 @@ async function main() {
 try {
   await main();
 } catch { /* never break the caller */ }
+
 process.exit(0);

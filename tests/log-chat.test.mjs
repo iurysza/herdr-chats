@@ -29,17 +29,23 @@ function withStore(fn) {
   fs.writeFileSync(hc, FAKE_HC, { mode: 0o755 });
   const store = path.join(tmp, "store");
   const env = { ...process.env, HERDR_CHATS_DIR: store, HERDR_CHATS_REAL_HC: hc };
+
   for (const k of ["HERDR_CHATS_DISABLE", "HC_TERMINAL_ID"]) delete env[k];
+
   const log = (input, extra = {}) => {
     const r = spawnSync(process.execPath, [script], {
       input: typeof input === "string" ? input : JSON.stringify(input), encoding: "utf8", env: { ...env, ...extra },
     });
+
     assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""]);
   };
+
   const thread = (id) => fs.readFileSync(path.join(store, "threads", `${id}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   const done = () => fs.rmSync(tmp, { recursive: true, force: true });
   let result;
+
   try { result = fn({ store, env, log, thread }); } catch (err) { done(); throw err; }
+
   if (result?.finally) return result.finally(done);
   done();
 }
@@ -89,6 +95,7 @@ test("a failed or slow hc get falls back to the given terminal, name and program
 
 test("human, shell, self and incomplete messages are dropped", () => withStore(({ store, log }) => {
   const t12 = { terminal: "t12" };
+
   for (const [from, to] of [
     [{ terminal: "human" }, t12], [t12, { terminal: "Human" }], [{ actor: "human" }, t12], [{ bot: "human" }, t12],
     [{ terminal: "t99" }, t12], [t12, { terminal: "t99" }],

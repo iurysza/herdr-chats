@@ -25,35 +25,46 @@ import { IMAGE_CACHE, MAX_CACHED_IMAGES, atReadLimit, sh } from "./main-kit.js";
 export function startFolderWatcher(view, cx) {
   cx.spawn(async (acx) => {
     view.asyncCx = acx;
+
     for (;;) {
       if (view.closed) return;
+
       try {
         view.folderWatch = watchFolder(view.storeDir);
         const changed = await view.folderWatch;
         view.folderWatch = null;
+
         if (view.closed) return;
+
         if (!Array.isArray(changed) || changed.length === 0) continue;
 
         let needIndex = false;
         const threads = new Set();
+
         for (const p of changed) {
           if (p === view.storeDir || p.endsWith("/index.json")) {
             needIndex = true;
           } else if (p.includes("/threads/") && p.endsWith(".jsonl")) {
             const m = /\/threads\/([^/]+)\.jsonl$/.exec(p);
+
             if (m) threads.add(m[1]);
           }
         }
+
         // Mark changed background threads stale rather than dropping them: the next read parses only the appended lines.
         for (const id of threads) if (view.threadCache.has(id)) view.staleThreads.add(id);
+
         if (!needIndex && !threads.size) continue;
+
         if (!view.isShowing()) {
           // Hidden: remember what changed and read it once, when the panel is shown again.
           const pend = view.pending || (view.pending = { index: false, threads: new Set() });
           pend.index = pend.index || needIndex;
+
           for (const id of threads) pend.threads.add(id);
           continue;
         }
+
         await view.applyChanges(acx, needIndex, threads);
       } catch {
         await acx.sleep(3000);
@@ -70,9 +81,11 @@ export function startFolderWatcher(view, cx) {
 export function queueImageCache(view, messages, cx) {
   if (view.closed || checking()) return;
   const todo = [];
+
   for (const m of messages) {
     for (const att of m.attachments || []) {
       if (!att?.isImage || !att.path) continue;
+
       if (view.cachedImages.has(att.path)) {
         // Bump LRU recency.
         const rel = view.cachedImages.get(att.path);
@@ -80,16 +93,21 @@ export function queueImageCache(view, messages, cx) {
         view.cachedImages.set(att.path, rel);
         continue;
       }
+
       if (view.failedImages.has(att.path) || view.inFlightImages.has(att.path)) continue;
       view.inFlightImages.add(att.path);
       todo.push([att.path, att.name || "image.png"]);
+
       if (todo.length >= 24) break;
     }
+
     if (todo.length >= 24) break;
   }
+
   if (!todo.length) return;
 
   const dir = `${appHome()}/${IMAGE_CACHE}`;
+
   const args = todo.flatMap(([src, name]) => [
     src,
     `${view.cacheId}-${++view.cacheSerial}-${String(name).replace(/[^\w.-]/g, "_").slice(-80)}`,
@@ -105,13 +123,16 @@ export function queueImageCache(view, messages, cx) {
         done`,
         [dir, ...args],
       );
+
       if (view.closed) return;
       const copied = new Set(String(out?.stdout || "").split("\n").filter(Boolean));
       let changed = false;
+
       for (let i = 0; i < args.length; i += 2) {
         const src = args[i];
         const fname = args[i + 1];
         view.inFlightImages.delete(src);
+
         if (copied.has(fname)) {
           view.cachedImages.set(src, `${IMAGE_CACHE}/${fname}`);
           changed = true;
@@ -120,21 +141,27 @@ export function queueImageCache(view, messages, cx) {
           changed = true;
         }
       }
+
       // Evict oldest images past LRU cap.
       const evict = [];
+
       while (view.cachedImages.size > MAX_CACHED_IMAGES) {
         const oldest = view.cachedImages.entries().next().value;
+
         if (!oldest) break;
         view.cachedImages.delete(oldest[0]);
         evict.push(`${appHome()}/${oldest[1]}`);
       }
+
       if (evict.length) exec("rm", ["-f", ...evict]).catch(() => {});
+
       if (changed) view.notifyAsync(acx);
     } catch {
       for (let i = 0; i < args.length; i += 2) {
         view.inFlightImages.delete(args[i]);
         view.failedImages.add(args[i]);
       }
+
       view.notifyAsync(acx);
     }
   });
@@ -148,39 +175,51 @@ export function queueImageCache(view, messages, cx) {
 export async function readThreadEntry(view, threadId, prev, remote) {
   const file = `${view.storeDir}/threads/${threadId}.jsonl`;
   const opts = { remote, homeDir: home() };
+
   if (!prev?.large) {
     let raw;
+
     try {
       raw = await readTextFile(file);
     } catch {
       raw = undefined; // over 1 MiB
     }
+
     // A file at the 1 MiB read limit may come back cut short: follow it by byte offset instead.
     if (raw !== undefined && !atReadLimit(raw)) {
       return nextThreadEntry(prev, raw, opts);
     }
+
     prev = null;
   }
+
   try {
     if (prev?.large) {
       // One snapshot: the size, then the bytes from just before the offset (a line end) up to it.
       const off = prev.byteOffset;
+
       const res = await sh(
         's=$(wc -c < "$1") || exit 1; echo $s; if [ "$s" -gt "$2" ]; then tail -c +"$2" "$1" | head -c $((s - $2 + 1)); fi',
         [file, String(off)],
       );
+
       if (res.code === 0) {
         const nl = res.stdout.indexOf("\n");
         const size = Number(res.stdout.slice(0, nl));
         const body = res.stdout.slice(nl + 1);
+
         if (size === off) return prev;
+
         // Still the same file when the byte before the offset ends a line; else it was rotated.
         if (size > off && (body[0] === "\n" || body[0] === "}")) return nextLargeThreadEntry(prev, body.slice(1), size, opts);
       }
     }
+
     const res = await sh('s=$(wc -c < "$1") || exit 1; echo $s; head -c "$s" "$1" | tail -n 200', [file]);
+
     if (res.code !== 0) return prev;
     const nl = res.stdout.indexOf("\n");
+
     return nextLargeThreadEntry(null, res.stdout.slice(nl + 1), Number(res.stdout.slice(0, nl)) || 0, opts);
   } catch {
     return prev;
@@ -191,23 +230,29 @@ export async function readThreadEntry(view, threadId, prev, remote) {
 export function probeFgPid(view, address, cx, force = false) {
   if (!address || address === "human" || view.closed || checking()) return;
   const lastAt = view.fgPidCheckedAt.get(address) || 0;
+
   if (!force && Date.now() - lastAt < 4000) return;
+
   if (view.probingPids.has(address)) return;
   view.probingPids.add(address);
   view.runAsync(cx, async (acx) => {
     try {
       const res = await hc(["get", "--json", address]);
       view.probingPids.delete(address);
+
       if (view.closed) return;
       view.fgPidCheckedAt.set(address, Date.now());
       let nextPid = null;
+
       if (res?.code === 0 && res.stdout) {
         try {
           nextPid = probePidFromHcInfo(JSON.parse(res.stdout));
         } catch { /* ignore */ }
       }
+
       const prev = view.fgPids.has(address) ? view.fgPids.get(address) : undefined;
       view.fgPids.set(address, nextPid);
+
       if (prev !== nextPid) view.notifyAsync(acx);
     } catch {
       view.probingPids.delete(address);
@@ -218,13 +263,17 @@ export function probeFgPid(view, address, cx, force = false) {
 /** index.json's text, null when there is none, or undefined when it can't be read right now. */
 export async function readIndexText(view) {
   const file = `${view.storeDir}/index.json`;
+
   try {
     const raw = await readTextFile(file);
+
     if (!atReadLimit(raw)) return raw;
   } catch { /* over the limit, like a cut-short read: fall through */ }
+
   // exec takes up to 8 MiB.
   try {
     const res = await exec("cat", [file]);
+
     return res.code === 0 ? res.stdout : undefined;
   } catch {
     return undefined;
@@ -237,15 +286,21 @@ export async function readIndexText(view) {
  */
 export async function reloadIndex(view, cx, forceThreadRefresh = false) {
   if (view.closed) return;
+
   if (view.reloadingIdx) {
     view.reloadAgain = { force: Boolean(view.reloadAgain?.force || forceThreadRefresh) };
+
     return;
   }
+
   view.reloadingIdx = true;
+
   try {
     let force = forceThreadRefresh;
+
     for (;;) {
       await reloadIndexOnce(view, cx, force);
+
       if (!view.reloadAgain || view.closed) break;
       force = view.reloadAgain.force;
       view.reloadAgain = null;
@@ -260,11 +315,13 @@ export async function reloadIndexOnce(view, cx, forceThreadRefresh) {
   // A failed read keeps the index already on screen.
   const read = await view.readIndexText();
   const rawIdx = read === undefined ? view.lastRawIdx : read;
+
   if (view.closed) return;
 
   const firstLoad = !view.loadedOnce;
   view.loadedOnce = true;
   const idxChanged = rawIdx !== view.lastRawIdx;
+
   if (idxChanged) {
     view.lastRawIdx = rawIdx;
     view.index = parseIndex(rawIdx);
@@ -277,9 +334,12 @@ export async function reloadIndexOnce(view, cx, forceThreadRefresh) {
     if (view.openId) {
       const switched = view.openId !== view.loadedThreadId;
       view.selectedThreadId = view.openId;
+
       if (idxChanged || switched || forceThreadRefresh) await view.refreshThreadFromDisk(view.openId, cx);
     }
+
     if (idxChanged || firstLoad) cx.notify();
+
     return;
   }
 
@@ -290,13 +350,16 @@ export async function reloadIndexOnce(view, cx, forceThreadRefresh) {
       view.loadedThreadId = null;
       cx.notify();
     }
+
     return;
   }
 
   const landing = defaultPeerLanding(peers);
   const showList = view.showAll !== null ? view.showAll : landing.showList;
+
   if (showList && !view.jumpPeerAddress) {
     if (idxChanged || firstLoad) cx.notify();
+
     return;
   }
 
@@ -304,10 +367,13 @@ export async function reloadIndexOnce(view, cx, forceThreadRefresh) {
     peers.find((p) => p.threadId === view.selectedThreadId) ||
     (view.jumpPeerAddress ? peers.find((p) => p.peerAddress === view.jumpPeerAddress) : null) ||
     (landing.threadId ? peers.find((p) => p.threadId === landing.threadId) : null);
+
   if (!hit) {
     if (idxChanged) cx.notify();
+
     return;
   }
+
   const switched = hit.threadId !== view.loadedThreadId;
   view.selectedThreadId = hit.threadId;
   view.jumpPeerAddress = null;
@@ -330,18 +396,22 @@ export function selectThread(view, threadId, cx) {
   view.expandedMsgs.clear();
 
   const cached = view.threadCache.get(threadId);
+
   if (cached) {
     view.messages = cached.messages;
     view.loadedThreadId = threadId;
     view.queueImageCache(cached.messages, cx);
     const tInfo = view.index?.threads?.[threadId];
+
     if (tInfo?.lastAt) view.markSeen(threadId, tInfo.lastAt);
+
     if (view.kbFocus) view.listFocus.focus();
     cx.notify();
   } else {
     // Paint switched peer tab immediately while disk read runs.
     view.messages = [];
     view.loadedThreadId = threadId;
+
     if (view.kbFocus) view.listFocus.focus();
     cx.notify();
   }
@@ -356,11 +426,15 @@ export function selectThread(view, threadId, cx) {
  */
 export async function refreshThreadFromDisk(view, threadId, cx) {
   if (!threadId || view.closed) return;
+
   if (view.refreshing.has(threadId)) {
     view.refreshing.set(threadId, true);
+
     return;
   }
+
   view.loadingThreadId = threadId;
+
   try {
     do {
       view.refreshing.set(threadId, false);
@@ -368,12 +442,17 @@ export async function refreshThreadFromDisk(view, threadId, cx) {
       const remote = isRemoteThread(view.index?.threads?.[threadId]) || isRemoteThreadId(threadId);
       const prev = view.threadCache.get(threadId) || null;
       const next = await view.readThreadEntry(threadId, prev, remote);
+
       if (view.closed) return;
+
       if (next && next !== prev) view.putThreadCache(threadId, next);
+
       // Dropped on a thread switch: the read still warmed the cache, but it paints nothing.
       if (view.selectedThreadId !== threadId || !next) continue;
       const tInfo = view.index?.threads?.[threadId];
+
       if (tInfo?.lastAt) view.markSeen(threadId, tInfo.lastAt);
+
       if (view.loadedThreadId === threadId && view.messages === next.messages) continue;
       view.messages = next.messages;
       view.loadedThreadId = threadId;
@@ -383,6 +462,7 @@ export async function refreshThreadFromDisk(view, threadId, cx) {
     } while (view.refreshing.get(threadId) && !view.closed);
   } finally {
     view.refreshing.delete(threadId);
+
     if (view.loadingThreadId === threadId) view.loadingThreadId = null;
   }
 }
@@ -393,11 +473,13 @@ export function ensureLoaded(view, threadId, cx) {
   const cached = view.threadCache.get(threadId);
   view.selectedThreadId = threadId;
   view.jumpPeerAddress = null;
+
   if (cached) {
     view.messages = cached.messages;
     view.loadedThreadId = threadId;
     view.queueImageCache(cached.messages, cx);
   }
+
   if (!cached || view.staleThreads.has(threadId)) {
     if (!cached) view.loadingThreadId = threadId;
     cx.spawn((acx) => view.refreshThreadFromDisk(threadId, acx));

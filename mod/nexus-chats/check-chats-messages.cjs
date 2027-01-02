@@ -68,6 +68,7 @@ const path = require("node:path");
     const sized = (n) => reply(" origin:chief", "x".repeat(n - "reply agent-infra task: origin:chief status:done".length));
     assert.equal(sized(240).indexOf("]") - 1, 240);
     assert.equal(U.parseStructuredMessage(sized(240)).status, "done");
+
     for (const bad of [
       sized(241),
       reply(` origin:${"o".repeat(65)}`), // origin tag too long
@@ -120,6 +121,7 @@ const path = require("node:path");
     // Sender burst grouping within 3-minute window.
     const baseTs = new Date(2026, 11, 19, 10, 0, 0).getTime();
     const bounds = dayBounds(baseTs);
+
     const burstMsgs = [
       { id: "m1", from: "a", ts: baseTs, outbound: false, wakes: [] },
       { id: "m2", from: "a", ts: baseTs + 60_000, outbound: false, wakes: [] }, // same burst (1m later)
@@ -127,6 +129,7 @@ const path = require("node:path");
       { id: "m4", from: "b", ts: baseTs + 310_000, outbound: true, wakes: [] }, // sender changed
       { id: "m5", from: "b", ts: baseTs + 86_400_000, outbound: true, wakes: [] }, // next day
     ];
+
     const ann = U.annotateMessageBursts(burstMsgs, bounds);
     assert.equal(ann[0].dayBreak, true);
     assert.equal(ann[0].isFirstInBurst, true);
@@ -180,6 +183,7 @@ const path = require("node:path");
       ["t28c", { address: "t28c" }],
       ["t14", { address: "t14" }],
     ]);
+
     const botHdr = U.threadHeaderMeta({
       mode: "local",
       row: { boundary: "local->ext", external: true },
@@ -187,6 +191,7 @@ const path = require("node:path");
       peer: { peerName: "Grok Bot", peerAddress: "grokbot", external: true, exited: false },
       live: liveTerms,
     });
+
     assert.equal(botHdr.jumpAddress, null);
     assert.equal(botHdr.canPeek, false);
 
@@ -196,6 +201,7 @@ const path = require("node:path");
       peer: { peerName: "Chat UI Polish", peerAddress: "t2x0", external: false, exited: true },
       live: liveTerms,
     });
+
     assert.equal(closedHdr.jumpAddress, null);
     assert.equal(closedHdr.canPeek, false);
     assert.equal(closedHdr.title, "Chat UI Polish"); // beside its agent, only the other side is named
@@ -208,6 +214,7 @@ const path = require("node:path");
       peer: { peerName: "Reviewer", peerAddress: "t14", external: false, exited: false },
       live: liveTerms,
     });
+
     assert.equal(livePeerHdr.jumpAddress, "t14");
     assert.equal(livePeerHdr.canPeek, true);
 
@@ -217,6 +224,7 @@ const path = require("node:path");
       peer: { peerName: "Ghost", peerAddress: "t999", external: false, exited: false },
       live: liveTerms,
     });
+
     assert.equal(stalePeerHdr.jumpAddress, null);
     assert.equal(stalePeerHdr.canPeek, false);
 
@@ -226,6 +234,7 @@ const path = require("node:path");
       thread: { serverName: "podA" },
       jump: { address: "t204", live: true },
     });
+
     assert.equal(chanHdr.title, "#General");
     assert.equal(chanHdr.jumpAddress, "t204");
 
@@ -260,9 +269,11 @@ const path = require("node:path");
         "grokbot--t28c@66430": { id: "grokbot--t28c@66430", a: "grokbot", b: "t28c@66430", count: 1, lastAt: 5000, lastFrom: "grokbot", lastPreview: "[talkto] done" },
       },
     }));
+
     const leadLive = new Map([
       ["t28c", { address: "t28c", name: "👑 Agent Infra Lead", title: "👑 Agent Infra Lead", status: "done", isAgent: true, isShell: false, fgPid: 66430, programKey: "pi", turn: 120 }],
     ]);
+
     const leadPeers = peersForAgent(leadIdx, "t28c", leadLive, {});
     const byAddr = new Map(leadPeers.map((p) => [p.peerAddress, p]));
     assert.equal(byAddr.get("t2x0").peerName, "Chat UI Polish");
@@ -294,10 +305,12 @@ const path = require("node:path");
         "t1@10--t3": { id: "t1@10--t3", a: "t1@10", b: "t3", count: 1, lastAt: 9000, lastFrom: "t3", lastPreview: "done" },
       },
     }));
+
     const mixLive = new Map([
       ["t1", { address: "t1", name: "Lead", title: "Lead", status: "idle", isAgent: true, fgPid: 10, programKey: "pi" }],
       ["t2", { address: "t2", name: "LivePeer", title: "LivePeer", status: "working", isAgent: true, fgPid: 20, programKey: "claude" }],
     ]);
+
     const mixSecs = U.computerSections(mixIdx, mixLive, {}, { now: 10_000 });
     assert.deepEqual(mixSecs.local.map((r) => r.threadId), ["t1@10--t3", "t1@10--t2@20"]);
 
@@ -315,6 +328,7 @@ const path = require("node:path");
       "1. check.sh passed",
       "2. frontmatter valid",
     ].join("\n");
+
     const parsedBlocks = U.parseMessageBlocks(sampleReport);
     assert.deepEqual(parsedBlocks, [
       { kind: "paragraph", text: "Audited all 27 skills in agent-skills." },
@@ -327,6 +341,7 @@ const path = require("node:path");
 
     // UI invariants: no "This terminal", no "Exited"/"EXITED" user strings, no unread/status dots or statusChip in UI files.
     const uiFiles = fs.readdirSync(__dirname).filter((f) => /^(?:main|unified).*\.js$/.test(f));
+
     for (const f of uiFiles) {
       const uiFile = fs.readFileSync(path.join(__dirname, f), "utf8");
       assert.doesNotMatch(uiFile, /"This terminal"|"THIS TERMINAL"/, f);
@@ -341,6 +356,7 @@ const path = require("node:path");
       address, title: address, status: "idle", isAgent: true, isShell: false, programKey: "pi",
       ...U.projectIdentity({ parent, labels: { ...(project && { project }), ...(role && { "project.role": role }) } }),
     });
+
     const terms = [
       term("lead", null, "infra", "lead"),
       term("w1", "lead", "infra", "worker"),
@@ -354,12 +370,15 @@ const path = require("node:path");
       { ...term("gone", "lead", "infra", "worker"), isAgent: false, isShell: true }, // exited, metadata still there
       term("reused", "lead", "infra", "worker"), // another program now runs under a closed peer's address
     ];
+
     const live = new Map(terms.map((x) => [x.address, x]));
     const by = (a, b) => U.peerRelation(live.get(a), live.get(b));
 
     assert.deepEqual(U.projectIdentity({}), { parent: null, project: null, role: null });
     assert.deepEqual(U.projectIdentity(null), { parent: null, project: null, role: null });
+
     for (const w of ["w1", "w2", "crew", "sub"]) assert.equal(by("lead", w), "worker", w);
+
     for (const o of ["lead2", "w3", "chief", "loose"]) assert.equal(by("lead", o), "other", o);
     assert.equal(by("w1", "lead"), "project");
     assert.equal(by("w1", "w2"), "worker");
@@ -373,6 +392,7 @@ const path = require("node:path");
       agents: Object.fromEntries([me, ...addrs].map((a) => [a, { address: a, name: a, program: a === "grokbot" ? "grokbot" : a === "reused" ? "codex" : "pi" }])),
       threads: Object.fromEntries(addrs.map((a, i) => [`${me}--${a}`, { id: `${me}--${a}`, a: me, b: a, count: 1, lastAt: 1000 - i, lastFrom: a }])),
     }));
+
     const sectionsFor = (me, addrs, map = live) => U.peerSections(peersForAgent(indexFor(me, addrs), me, map, {}), map.get(me));
     const shape = (secs) => secs.map((s) => [s.label, s.peers.map((p) => p.peerAddress)]);
 
@@ -409,10 +429,13 @@ const path = require("node:path");
       const from = mainSrc.indexOf(`\n  ${name}(${args}) {`);
       assert.ok(from >= 0, name);
       const body = mainSrc.slice(mainSrc.indexOf("{", from) + 1, mainSrc.indexOf("\n  }\n", from));
+
       return new Function("flattenPeerSections", "peerSections", "SCOPE_COMPUTER", `return function (${args}) {${body}\n}`)(U.flattenPeerSections, U.peerSections, U.SCOPE_COMPUTER);
     };
+
     const cx = { notify() {} };
     const opened = [];
+
     const stub = {
       lastAgent: "lead",
       foldedPeers: new Set(["closed"]),
@@ -429,6 +452,7 @@ const path = require("node:path");
       togglePeerSection: method("togglePeerSection", "id, cx"),
       stepPeer: method("stepPeer", "delta, cx"),
     };
+
     stub.movePeerCursor(1, cx);
     assert.equal(stub.peerCursorId, "lead--lead2");
     stub.movePeerCursor(-1, cx);
@@ -445,6 +469,7 @@ const path = require("node:path");
 
     // A change in what places a peer invalidates the cached peers.
     const print = (over) => U.liveFingerprint(new Map([["w1", { ...live.get("w1"), ...over }]]));
+
     for (const over of [{ parent: "x" }, { project: "x" }, { role: "lead" }]) assert.notEqual(print(over), print({}));
 
     // My Computer keeps its own sections.

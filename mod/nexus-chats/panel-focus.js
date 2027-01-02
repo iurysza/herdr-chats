@@ -8,8 +8,10 @@ const KEY = "nexus.panelFocus";
 const PANEL_FOCUS_FRESH = 1500, PANEL_FOCUS_TICK = 100;
 
 const findNode = (node, id) => node?.id === id ? node : (node?.children ?? []).reduce((hit, c) => hit ?? findNode(c, id), null);
+
 export function slotInFront(slot) {
   const root = layout(), panel = findNode(root, "panel");
+
   return Boolean(panel && !panel.hidden && findNode(root, "panel-body")?.active === slot);
 }
 
@@ -23,9 +25,11 @@ export function askPanelFocus(slot) {
 export function watchPanelFocus(view, slot, cx, handle) {
   return cx.timer.every(PANEL_FOCUS_TICK, (cx) => {
     const want = shared(KEY);
+
     if (!want || want.slot !== slot || view.panelFocused === want.n || Date.now() - want.at > PANEL_FOCUS_FRESH || !slotInFront(slot)) return;
     const h = handle();
     h.focus();
+
     if (h.is_focused()) { view.panelFocused = want.n; cx.notify(); }
   });
 }

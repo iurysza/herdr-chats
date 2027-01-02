@@ -5,6 +5,7 @@ import test from "node:test";
 import { parseIndex } from "../mod/nexus-chats/model.js";
 
 let currentFocus = null;
+
 const host = (globalThis.__kbHost = {
   checking: true,
   shared: {},
@@ -24,24 +25,31 @@ function makeEl(tag, text) {
     items: [],
     handlers: {},
   };
+
   const proxy = new Proxy(el, {
     get(target, prop) {
       if (prop === "when") {
         return (cond, fn) => (cond ? fn(proxy) : proxy);
       }
+
       if (prop === "child") {
         return (c) => {
           if (c !== null && c !== undefined && c !== false) target.items.push(c);
+
           return proxy;
         };
       }
+
       if (prop === "children") {
         return (arr) => {
           for (const c of arr || []) if (c !== null && c !== undefined && c !== false) target.items.push(c);
+
           return proxy;
         };
       }
+
       if (prop in target) return target[prop];
+
       if (String(prop).startsWith("on_")) {
         return (...args) => {
           const key = args.length === 2 ? `${String(prop)}:${args[0]}` : String(prop);
@@ -53,15 +61,19 @@ function makeEl(tag, text) {
                 fn(...a);
               }
             : fn;
+
           return proxy;
         };
       }
+
       return (...args) => {
         target.props[String(prop)] = args.length === 0 ? true : args.length === 1 ? args[0] : args;
+
         return proxy;
       };
     },
   });
+
   return proxy;
 }
 
@@ -112,6 +124,7 @@ const fake = {
 };
 
 globalThis.__makeEl = makeEl;
+
 registerHooks({
   resolve: (s, c, next) => (fake[s] ? { url: `kb:${s}`, shortCircuit: true } : next(s, c)),
   load: (u, c, next) => (u.startsWith("kb:") ? { format: "module", source: fake[u.slice(3)], shortCircuit: true } : next(u, c)),
@@ -123,6 +136,7 @@ const { beginStops, focusStop, onStop, reclaimStops, stop, stopsEnd, stopsInit, 
 function makeCx() {
   let notified = 0;
   let stopped = 0;
+
   return {
     get notified() { return notified; },
     get stopped() { return stopped; },
@@ -135,8 +149,11 @@ function makeCx() {
         released: false,
         focus() { currentFocus = h; },
         is_focused: () => currentFocus === h,
-        release() { h.released = true; if (currentFocus === h) currentFocus = null; },
+        release() { h.released = true;
+
+ if (currentFocus === h) currentFocus = null; },
       };
+
       return h;
     },
   };
@@ -145,11 +162,14 @@ function makeCx() {
 function walk(node, out = []) {
   if (!node || typeof node !== "object") return out;
   out.push(node);
+
   for (const c of node.items || []) walk(c, out);
+
   return out;
 }
 
 const findById = (root, id) => walk(root).find((n) => n.props?.id === id) || null;
+
 const hasAccentRing = (node) =>
   (node?.items || []).some((c) => c?.props?.absolute && c?.props?.border === 2 && c?.props?.border_color === "#6699ff");
 
@@ -170,6 +190,7 @@ function buildView(opts = {}) {
   ];
 
   const now = Date.now();
+
   const idx = parseIndex(JSON.stringify({
     version: 1,
     updatedAt: now,
@@ -204,6 +225,7 @@ function buildView(opts = {}) {
   v.lastAgent = "t1";
   v.kbFocus = true;
   v.listFocus.focus();
+
   return { v, cx, now };
 }
 
@@ -240,6 +262,7 @@ test("focus.js: tab_index(0), Enter/Space activation, 2px accent ring, reclaim &
   beginStops(v);
   reclaimStops(v);
   assert.equal(v.fs.handles.size, 0);
+
   for (let i = 0; i < 170; i++) stop(v, t, `row-${i}`, makeEl("div"), 8);
   assert.ok(v.fs.misses > 0);
   topUpStops(v, cx);
@@ -305,6 +328,7 @@ test("Overlay close button, scope tabs, section toggles, and list rows are Tab-f
 test("Thread header, Show earlier, messages, expand chips, attachments, wake receipts, and inspector are keyboard-accessible", () => {
   const { v, cx, now } = buildView();
   const longText = Array.from({ length: 10 }, (_, i) => `Line ${i + 1}: details`).join("\n");
+
   const msgs = Array.from({ length: 82 }, (_, i) => ({
     id: `m-${i}`,
     ts: now - (85 - i) * 60_000,
@@ -322,12 +346,14 @@ test("Thread header, Show earlier, messages, expand chips, attachments, wake rec
         ]
       : [],
   }));
+
   v.selectedThreadId = "t1--t2";
   v.loadedThreadId = "t1--t2";
   v.showAll = false;
   v.messages = msgs;
 
   let tree = v.render(cx);
+
   // Header buttons
   for (const id of ["chats-thread-back", "chats-hdr-peek", "chats-hdr-inspect", "chats-hdr-jump", "chats-load-earlier"]) {
     const el = findById(tree, id);
@@ -429,6 +455,7 @@ test("Scope tabs ignore Cmd/Ctrl/Alt+Left/Right chords so app shortcuts are not 
 
 test("Returning to peer list via 'a' or onCommand('all') restores focus to peer row", () => {
   const { v, cx, now } = buildView();
+
   const seedThread = () => {
     v.scope = "terminal";
     v.selectedThreadId = "t1--t2";
