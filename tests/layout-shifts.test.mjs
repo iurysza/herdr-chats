@@ -1,0 +1,240 @@
+// Regression tests for layout-shift invariants in mod/chats/main.js and mod/chats/unified.js.
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import test from "node:test";
+
+// Minimal recording GPUI element builder so we can inspect rendered props/children in Node.
+const gpuiKitSrc = `
+export class View {}
+function makeEl(kind, arg) {
+  const node = { kind, arg, props: {}, _children: [] };
+  const proxy = new Proxy(node, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      if (prop === "when") {
+        return (cond, fn) => {
+          if (cond) fn(proxy);
+          return proxy;
+        };
+      }
+      if (prop === "child") {
+        return (c) => {
+          if (c !== null && c !== undefined && c !== false) target._children.push(c);
+          return proxy;
+        };
+      }
+      if (prop === "children") {
+        return (list) => {
+          if (Array.isArray(list)) {
+            for (const c of list) {
+              if (c !== null && c !== undefined && c !== false) target._children.push(c);
+            }
+          }
+          return proxy;
+        };
+      }
+      return (...args) => {
+        target.props[prop] = args.length === 0 ? true : args.length === 1 ? args[0] : args;
+        return proxy;
+      };
+    },
+  });
+  return proxy;
+}
+export const div = () => makeEl("div");
+export const svg = (p) => makeEl("svg", p);
+export const image = (p) => makeEl("image", p);
+`;
+
+const gpuiBaseSrc = `
+import { div } from "gpui-kit";
+export const v_flex = () => div().flex_col();
+export const h_flex = () => div().flex_row();
+export const Popup = { new: (id, trigger) => trigger };
+export const ScrollHandle = { new: () => ({ scroll_to_item() {}, release() {} }) };
+`;
+
+const herdrSrc = `
+export const focused = () => ({ terminal: "t1", pane: "p1" });
+export const terminals = () => [];
+export const agents = () => [];
+export const spaces = () => [];
+export const shared = () => ({});
+export const setShared = () => {};
+export const checking = () => true;
+export const home = () => "/tmp/home";
+export const appHome = () => "/tmp/app";
+export const props = () => ({});
+export const settings = () => ({ font_family: "JetBrains Mono" });
+export const theme = () => ({
+  background: "#1e1e2e",
+  chrome: "#181825",
+  surface: "#313244",
+  selected: "#45475a",
+  hover: "#313244",
+  border: "#45475a",
+  input: "#585b70",
+  raised: "#313244",
+  solid: "#89b4fa",
+  solid_foreground: "#11111b",
+  foreground: "#cdd6f4",
+  muted: "#a6adc8",
+  dim: "#6c7086",
+  accent: "#89b4fa",
+  ansi1: "#f38ba8",
+  ansi2: "#a6e3a1",
+  ansi6: "#94e2d5",
+});
+export const window = () => ({ visible: true });
+export const keys = () => [];
+export const layout = () => ({});
+export const writeTextFile = async () => {};
+export const run = () => {};
+export const exec = async () => ({ code: 0, stdout: "" });
+export const hc = async () => ({ code: 0, stdout: "" });
+export const closeOverlay = () => {};
+export const readTextFile = async () => "";
+export const watchFolder = async () => [];
+export const nextCommand = async () => "";
+`;
+
+const fake = { "gpui-kit": gpuiKitSrc, "gpui-base": gpuiBaseSrc, herdr: herdrSrc };
+registerHooks({
+  resolve: (s, c, next) => (fake[s] ? { url: `ls-host:${s}`, shortCircuit: true } : next(s, c)),
+  load: (u, c, next) => (u.startsWith("ls-host:") ? { format: "module", source: fake[u.slice(8)], shortCircuit: true } : next(u, c)),
+});
+
+const U = await import("../mod/chats/unified.js");
+const { default: Chats } = await import("../mod/chats/main.js");
+const { theme } = await import("herdr");
+
+const t = theme();
+const font = "JetBrains Mono";
+const K = {
+  MOD: "mods/chats",
+  alpha: (hex, a) => `${hex}${a}`,
+  withMono: (f, el) => el.font_family(f),
+  keycap: (label) => label,
+  programBadge: () => ({ kind: "badge", props: {}, _children: [] }),
+};
+
+function findAll(node, pred, out = []) {
+  if (!node || typeof node !== "object") return out;
+  if (pred(node)) out.push(node);
+  if (Array.isArray(node._children)) {
+    for (const c of node._children) findAll(c, pred, out);
+  }
+  return out;
+}
+
+const findById = (root, id) => findAll(root, (n) => n.props?.id === id)[0] || null;
+
+test("filterBar uses consistent font_medium and reserves per-filter min_w and tabular count slot", () => {
+  const view = { listFocus: { focus() {} }, setFilter() {} };
+  const bar = U.filterBar(view, t, K, {
+    filter: "external",
+    counts: { all: 17, external: 12, local: 5, woke: 10 },
+  });
+  for (const id of ["chats-filter-all", "chats-filter-external", "chats-filter-local", "chats-filter-woke"]) {
+    const el = findById(bar, id);
+    assert.ok(el, `missing ${id}`);
+    assert.equal(el.props.font_medium, true, `${id} must always be font_medium`);
+    assert.ok(typeof el.props.min_w === "number" && el.props.min_w >= 48, `${id} must reserve min_w`);
+    const countNode = findAll(el, (n) => n.props?.text_right === true && typeof n.props?.min_w === "number")[0];
+    assert.ok(countNode, `${id} count must reserve right-aligned min_w`);
+  }
+});
+
+test("list rows keep constant font_medium across active/inactive selection and reserve right-aligned timestamps", () => {
+  const v = new Chats();
+  v.init({}, { focus_handle: () => ({}) });
+  const peer = {
+    threadId: "t1--t2",
+    peerName: "Sync Queue",
+    peerAddress: "t2",
+    peerProgram: "pi",
+    peerProgramObj: null,
+    exited: false,
+    external: false,
+    lastPreview: "Done",
+    lastAt: Date.now() - 120_000,
+    count: 3,
+  };
+  for (const active of [true, false]) {
+    v.peerCursorId = active ? "t1--t2" : "other";
+    const row = v.renderPeerRow(t, font, peer, Date.now());
+    const titleNode = findAll(row, (n) => n._children?.includes("Sync Queue"))[0];
+    assert.ok(titleNode, "title node missing");
+    assert.equal(titleNode.props.font_medium, true, `active=${active} title must stay font_medium`);
+    assert.equal(titleNode.props.font_semibold, undefined, `active=${active} title must not switch to font_semibold`);
+    const tsNode = findAll(row, (n) => n._children?.includes("2m"))[0];
+    assert.ok(tsNode, "timestamp node missing");
+    assert.equal(tsNode.props.text_right, true);
+    assert.ok(tsNode.props.min_w >= 28);
+  }
+});
+
+test("threadHeader always renders chats-hdr-inspect slot (disabled when hasMessages is false)", () => {
+  const view = { hot: null, inspecting: false, setHot() {}, toggleInspector() {}, jumpTo() {} };
+  const baseArgs = {
+    mode: "peers",
+    me: { address: "t1", name: "Lead", programKey: "pi" },
+    peer: { peerAddress: "t2", peerName: "Worker", peerProgram: "pi", exited: false, external: false },
+    live: new Map([["t2", { address: "t2" }]]),
+    onBack() {},
+    onPeek() {},
+  };
+
+  const loadingHdr = U.threadHeader(view, t, font, K, { ...baseArgs, hasMessages: false });
+  const loadedHdr = U.threadHeader(view, t, font, K, { ...baseArgs, hasMessages: true });
+
+  const inspectLoading = findById(loadingHdr, "chats-hdr-inspect");
+  const inspectLoaded = findById(loadedHdr, "chats-hdr-inspect");
+  assert.ok(inspectLoading, "chats-hdr-inspect must remain rendered while loading");
+  assert.ok(inspectLoaded, "chats-hdr-inspect must remain rendered once loaded");
+  assert.equal(inspectLoading.props.on_click, undefined, "disabled inspector button must not bind on_click");
+  assert.equal(typeof inspectLoaded.props.on_click, "function");
+});
+
+test("messageParagraphs locks expand chip min_w and aligns ordered list numerals", () => {
+  const longOrdered = ["Check:", ...Array.from({ length: 12 }, (_, i) => `${i + 1}. item`)].join("\n");
+  const collapsedView = { expandedMsgs: new Set(), toggleExpandMessage() {} };
+  const expandedView = { expandedMsgs: new Set(["k1"]), toggleExpandMessage() {} };
+
+  const collapsed = U.messageParagraphs(collapsedView, t, font, K, longOrdered, { expandKey: "k1" });
+  const expanded = U.messageParagraphs(expandedView, t, font, K, longOrdered, { expandKey: "k1" });
+
+  const chipCollapsed = findById(collapsed, "chats-expand-k1");
+  const chipExpanded = findById(expanded, "chats-expand-k1");
+  assert.ok(chipCollapsed && chipExpanded);
+  assert.equal(chipCollapsed.props.min_w, chipExpanded.props.min_w);
+  assert.ok(chipCollapsed.props.min_w >= 160);
+
+  const numNodes = findAll(expanded, (n) => n._children?.includes("10."));
+  assert.equal(numNodes.length, 1);
+  assert.equal(numNodes[0].props.text_right, true);
+  assert.ok(numNodes[0].props.min_w >= 20);
+});
+
+test("inspector reserves trailing 11px slot on non-clickable rows", () => {
+  const view = { index: { agents: {} }, storeDir: "/tmp/store", hot: null, setHot() {}, closeInspector() {}, jumpTo() {}, openInFiles() {} };
+  const msg = { id: "m1", ts: Date.now(), from: "t2", to: "t1", kind: "message", text: "hi" };
+  const insp = U.inspector(view, t, font, K, msg, null, new Map());
+  const nonClickable = findById(insp, "chats-prov-r-0");
+  assert.ok(nonClickable);
+  const trailing = nonClickable._children[nonClickable._children.length - 1];
+  assert.equal(trailing.props.w, 11);
+  assert.equal(trailing.props.flex_none, true);
+});
+
+test("loading skeletons match list and thread container geometry", () => {
+  const ls = U.listSkeleton(t, K);
+  assert.equal(ls.props.id, "chats-list-skeleton");
+  assert.equal(ls.props.px, 8);
+  assert.ok(findById(ls, "chats-skel-row-0"));
+
+  const ts = U.threadSkeleton(t, K);
+  assert.equal(ts.props.id, "chats-thread-skeleton");
+  assert.equal(ts.props.px, 12);
+  assert.ok(findById(ts, "chats-skel-msg-0"));
+});
