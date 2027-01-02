@@ -187,20 +187,26 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
     .w_full()
     .gap(10)
     .children(blocks.map(renderBlock))
-    .when(clipped.truncated && Boolean(expandKey), (el) =>
-      el.child(
-        h_flex()
-          .id(toggleId)
-          .cursor_pointer()
-          .role("button")
-          .accessibility_label(expanded ? "Show less of this message" : "Show the whole message")
-          .text_size(TEXT.body)
-          .text_color(t.accent)
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => { cx.stop_propagation(); view.toggleExpandMessage(expandKey, cx); })
-          .child(expanded ? "Show less" : "Show more"),
-      ),
-    );
+    .when(clipped.truncated && Boolean(expandKey), (el) => {
+      const expandEl = h_flex()
+        .id(toggleId)
+        .cursor_pointer()
+        .role("button")
+        .accessibility_label(expanded ? "Show less of this message" : "Show the whole message")
+        .text_size(TEXT.body)
+        .text_color(t.accent)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); view.toggleExpandMessage(expandKey, cx); })
+        .child(expanded ? "Show less" : "Show more");
+      return el.child(
+        K.stop(view, t, toggleId, expandEl, RADIUS.sm, {
+          act: (cx) => {
+            view.toggleExpandMessage(expandKey, cx);
+            view.focusStop?.(toggleId, cx);
+          },
+        }),
+      );
+    });
 }
 
 /** A remote actor has no harness we know: mark it with its initial inside a tinted rounded tile. */
@@ -250,15 +256,15 @@ export function rowBadge(t, font, K, row, size = 28, radius = RADIUS.lg) {
 }
 
 /** Which terminal a message woke, under it; a press goes there while it is live. */
-function wakeReceipt(view, t, w, id, alive) {
-  return div()
+function wakeReceipt(view, t, K, w, id, alive) {
+  const el = div()
     .id(id)
     .px(8)
     .truncate()
     .text_size(TEXT.label)
     .text_color(t.dim)
-    .when(alive, (el) =>
-      el
+    .when(alive, (x) =>
+      x
         .cursor_pointer()
         .hover((s) => s.text_color(t.foreground))
         .role("button")
@@ -268,10 +274,11 @@ function wakeReceipt(view, t, w, id, alive) {
         .on_click((_e, cx) => { cx.stop_propagation(); view.jumpTo(w.address, cx); }),
     )
     .child(`Woke ${w.name || w.address || "a terminal"}`);
+  return alive ? K.stop(view, t, id, el, RADIUS.sm, { act: (cx) => view.jumpTo(w.address, cx) }) : el;
 }
 
 /** List-view top bar: which chats the list shows. */
-export function scopeBar(view, t, scope) {
+export function scopeBar(view, t, K, scope) {
   return h_flex()
     .id("chats-scope-bar")
     .flex_none()
@@ -289,29 +296,53 @@ export function scopeBar(view, t, scope) {
         value: scope,
         pick: (id, cx) => view.setScope(id, cx),
         cellId: (id) => `chats-scope-${id}`,
-        wrap: (cell, s) => cell.cursor_pointer().accessibility_label(`Show ${s.label}`).tooltip(`${s.label} (s)`),
+        wrap: (cell, s) =>
+          K.stop(view, t, `chats-scope-${s.key}`, cell.cursor_pointer().tooltip(`${s.label} (s)`), RADIUS.md, {
+            label: `Show ${s.label}`,
+            act: (cx) => {
+              view.setScope(s.key, cx);
+              view.focusStop?.(`chats-scope-${s.key}`, cx);
+            },
+            keyDown: (e, cx) => {
+              if (e.modifiers?.platform || e.modifiers?.control || e.modifiers?.alt) return false;
+              const k = String(e.key || "").toLowerCase();
+              if (k !== "left" && k !== "right") return false;
+              const next = SCOPES.find((x) => x.id !== s.key)?.id;
+              if (!next) return false;
+              view.setScope(next, cx);
+              view.focusStop?.(`chats-scope-${next}`, cx);
+              return true;
+            },
+          }),
       }),
     );
 }
 
-export function sectionLabel(t, K, id, label, countText = null, { first = false, onClick = null, open = null } = {}) {
-  return sectionHead(t, `chats-section-${id}`, label, {
+export function sectionLabel(t, K, id, label, countText = null, { first = false, onClick = null, open = null, view = null } = {}) {
+  const secId = `chats-section-${id}`;
+  const el = sectionHead(t, secId, label, {
     px: 8,
     toggle: onClick ?? undefined,
     arrow: open === null ? undefined : `${K.MOD}/icons/${open ? "chevron-down" : "chevron-right"}.svg`,
   })
     .w_full()
+    .rounded(RADIUS.md)
     .mt(first ? 4 : 10)
-    .when(Boolean(countText), (el) => el.child(count(t, countText)));
+    .when(Boolean(countText), (x) => x.child(count(t, countText)));
+  if (!onClick || !view) return el;
+  const ariaLabel = open === null ? label : `${label}, ${open ? "expanded" : "collapsed"}`;
+  return K.stop(view, t, secId, el, RADIUS.md, { label: ariaLabel, act: (cx) => onClick(cx) });
 }
 
 function listRow(view, t, font, K, row, cursor, now, indent = false) {
   const active = row.threadId === cursor;
+  const rowId = `chats-urow-${row.threadId}`;
+  const rootRing = Boolean(active && view.kbFocus && view.listFocus?.is_focused?.());
   const relTime = formatRelativeTime(row.lastAt, now);
   const prev = cleanPreviewMemo(row.preview);
   const titleText = indent ? (row.serverName || row.me?.name || row.title) : row.kind === "channel" ? row.title.replace(/^#/, "") : row.title;
-  return h_flex()
-    .id(`chats-urow-${row.threadId}`)
+  const el = h_flex()
+    .id(rowId)
     .w_full()
     .flex_none()
     .px(8)
@@ -320,10 +351,11 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
     .items_center()
     .rounded(RADIUS.lg)
     .bg(active ? t.selected : CLEAR)
-    .when(!active, (el) => el.hover((s) => s.bg(K.alpha(t.foreground, "09"))))
+    .when(!active, (x) => x.hover((s) => s.bg(K.alpha(t.foreground, "09"))))
     .cursor_pointer()
     .role("button")
     .accessibility_label(`Open ${row.title}`)
+    .when(rootRing, (x) => x.aria_active_descendant())
     .on_click((_e, cx) => view.openThread(row.threadId, cx))
     .child(
       indent
@@ -351,8 +383,8 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
                 .child(titleText),
             )
             .child(div().flex_1().min_w(4))
-            .when(Boolean(relTime), (el) =>
-              el.child(K.withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(relTime))),
+            .when(Boolean(relTime), (x) =>
+              x.child(K.withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(relTime))),
             ),
         )
         .child(
@@ -372,6 +404,8 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
             ),
         ),
     );
+  const wrapped = K.stop(view, t, rowId, el, RADIUS.lg, { act: (cx) => view.openThread(row.threadId, cx) });
+  return rootRing ? K.withFocusRing(wrapped, t, RADIUS.lg) : wrapped;
 }
 
 /** The My Computer list. Every row and label is a direct child, so `rowIndex` can drive scroll_to_item. */
@@ -398,11 +432,13 @@ export function computerList(view, t, font, K, sections, localOpen) {
     }
   }
   if (sections.local.length) {
+    view.stopScrollIndex?.set("chats-section-local", items.length);
     items.push(
       sectionLabel(t, K, "local", "Local", localOpen ? null : String(sections.local.length), {
         first: !hadSection,
         onClick: (cx) => view.toggleLocal(cx),
         open: localOpen,
+        view,
       }),
     );
     hadSection = true;
@@ -430,7 +466,11 @@ export function computerEmpty(t, K) {
 
 /** A 24px header button. Its press still reaches the root, which takes the keyboard. */
 function headerIconBtn(view, t, K, { id, icon, label, active = false, onClick }) {
-  return button(t, id, {
+  const act = (cx) => {
+    view.hot = null;
+    onClick(cx);
+  };
+  const el = button(t, id, {
     icon: `${K.MOD}/icons/${icon}.svg`,
     label,
     on: active,
@@ -440,10 +480,8 @@ function headerIconBtn(view, t, K, { id, icon, label, active = false, onClick })
     .cursor_pointer()
     .tooltip(label)
     .on_hover((on, cx) => view.setHot(id, on, cx))
-    .on_click((_e, cx) => {
-      view.hot = null;
-      onClick(cx);
-    });
+    .on_click((_e, cx) => act(cx));
+  return K.stop(view, t, id, el, RADIUS.lg, { act });
 }
 
 /** The one header over an open thread: back, who it is with, and what can be done. */
@@ -532,20 +570,31 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
   const expandKeys = new Map();
 
   if (hiddenCount > 0) {
+    const loadMore = (cx) => {
+      const willClear = hiddenCount <= DEFAULT_MSG_WINDOW;
+      view.msgWindow += DEFAULT_MSG_WINDOW;
+      if (willClear && view.kbFocus) view.listFocus?.focus();
+      cx.notify();
+    };
+    view.stopScrollIndex?.set("chats-remote-earlier", items.length);
     items.push(
       h_flex()
         .w_full()
         .py(4)
         .justify_center()
         .child(
-          button(t, "chats-remote-earlier", {
-            variant: "outline",
-            text: "Show earlier",
-            act: (cx) => {
-              view.msgWindow += DEFAULT_MSG_WINDOW;
-              cx.notify();
-            },
-          }),
+          K.stop(
+            view,
+            t,
+            "chats-remote-earlier",
+            button(t, "chats-remote-earlier", {
+              variant: "outline",
+              text: "Show earlier",
+              act: loadMore,
+            }),
+            RADIUS.lg,
+            { act: loadMore },
+          ),
         ),
     );
   }
@@ -566,7 +615,17 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     const cardBg = messageFill(t, K, outbound, selected);
     const metaRow = sameAsPrev ? null : messageMeta(t, name, m.ts, Boolean(m.isUrgent));
 
-    const card = v_flex()
+    const msgItemIdx = items.length;
+    const msgStopId = `chats-msg-${m.id ?? i}`;
+    const clockText = formatClock(m.ts);
+    const msgSummary = cleanPreviewMemo(bodyText).text.slice(0, 80);
+    const msgLabel = [`Message from ${name}`, clockText || null, msgSummary || null].filter(Boolean).join(" · ");
+    if (mv.clip.truncated) {
+      view.stopScrollIndex?.set(`chats-expand-${expandKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`, msgItemIdx);
+    }
+    m.wakes.forEach((_w, j) => view.stopScrollIndex?.set(`chats-wake-${i}-${j}`, msgItemIdx));
+
+    const cardEl = v_flex()
       .id(`chats-rmsg-${i}`)
       .max_w_full()
       .px(8)
@@ -587,9 +646,19 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
       .when(Boolean(m.partial), (el) =>
         el.child(div().mt(6).text_size(TEXT.label).text_color(t.dim).child("First line only")),
       );
+    const card = K.stop(view, t, msgStopId, cardEl, RADIUS.lg, {
+      role: "button",
+      label: msgLabel,
+      selected,
+      act: (cx) => {
+        view.selMsgId = m.id;
+        if (mv.clip.truncated) view.toggleExpandMessage(expandKey, cx);
+        else cx.notify();
+      },
+    });
 
     const receipts = m.wakes.map((w, j) =>
-      wakeReceipt(view, t, w, `chats-wake-${i}-${j}`, Boolean(w.address && live.has(w.address))));
+      wakeReceipt(view, t, K, w, `chats-wake-${i}-${j}`, Boolean(w.address && live.has(w.address))));
 
     const col = v_flex()
       .min_w(0)
@@ -640,9 +709,10 @@ export function inspector(view, t, font, K, message, thread, live) {
       id: `r-${i}`,
       label: r.label,
       value: r.value,
-      onClick: r.terminal && live.has(r.terminal) ? (_e, cx) => view.jumpTo(r.terminal, cx) : null,
+      ariaLabel: r.terminal && live.has(r.terminal) ? `Jump to ${r.label} ${r.terminal}` : null,
+      act: r.terminal && live.has(r.terminal) ? (cx) => view.jumpTo(r.terminal, cx) : null,
     })),
-    ...(file ? [{ id: "file", label: "log file", value: file, onClick: () => view.openInFiles(file) }] : []),
+    ...(file ? [{ id: "file", label: "log file", value: file, ariaLabel: `Open raw event file ${file}`, act: () => view.openInFiles(file) }] : []),
   ];
 
   return v_flex()
@@ -664,21 +734,23 @@ export function inspector(view, t, font, K, message, thread, live) {
           v_flex()
             .w_full()
             .children(
-              allRows.map((r) =>
-                h_flex()
-                  .id(`chats-prov-${r.id}`)
+              allRows.map((r) => {
+                const rowId = `chats-prov-${r.id}`;
+                const rowEl = h_flex()
+                  .id(rowId)
                   .w_full()
                   .px(8)
                   .py(4)
                   .rounded(RADIUS.md)
                   .gap(10)
                   .items_start()
-                  .when(Boolean(r.onClick), (el) =>
+                  .when(Boolean(r.act), (el) =>
                     el
                       .cursor_pointer()
                       .role("button")
+                      .accessibility_label(r.ariaLabel)
                       .hover((s) => s.bg(K.alpha(t.foreground, "0a")))
-                      .on_click(r.onClick),
+                      .on_click((_e, cx) => r.act(cx)),
                   )
                   .child(
                     div()
@@ -698,11 +770,12 @@ export function inspector(view, t, font, K, message, thread, live) {
                         .whitespace_normal()
                         .text_size(TEXT.label)
                         .line_height("17px")
-                        .text_color(r.onClick ? t.accent : t.foreground)
+                        .text_color(r.act ? t.accent : t.foreground)
                         .child(String(r.value)),
                     ),
-                  ),
-              ),
+                  );
+                return r.act ? K.stop(view, t, rowId, rowEl, RADIUS.sm, { role: "button", label: r.ariaLabel, act: r.act }) : rowEl;
+              }),
             ),
         )
         .when(Boolean(message.text), (el) =>

@@ -27,6 +27,7 @@ import {
   window as appWindow,
 } from "herdr";
 import { askPanelFocus, slotInFront, watchPanelFocus } from "./panel-focus.js";
+import { beginStops, focusStop, onStop, reclaimStops, stop, stopsEnd, stopsInit, topUpStops, withFocusRing } from "./focus.js";
 import { uiSurface } from "./ui-surface.js";
 import * as U from "./unified.js";
 import {
@@ -45,6 +46,7 @@ import {
   defaultScope,
   flattenPeerSections,
   flattenSections,
+  formatClock,
   formatRelativeTime,
   formatSlugLabel,
   harnessGlyph,
@@ -142,7 +144,7 @@ function programBadge(t, font, programKey, programObj, size = 18, radius = RADIU
 }
 
 /** What unified.js needs from this file to draw in the same visual language. */
-const KIT = { MOD, alpha, withMono, programBadge };
+const KIT = { MOD, alpha, withMono, programBadge, stop, withFocusRing };
 
 function isSyntheticPutMessage(m, atts) {
   if (!atts.length) return false;
@@ -261,6 +263,9 @@ export default class Chats extends View {
     this.cacheSerial = 0;
     this.listFocus = cx.focus_handle();
     this.scroll = ScrollHandle.new();
+    stopsInit(this, cx, { keyboard: Boolean(p?.overlay) });
+    this.lastPanelFocused = null;
+    this.stopScrollIndex = new Map();
 
     // Unified view. `scope` stays null (automatic) until the person picks one.
     this.scope = null;
@@ -372,6 +377,7 @@ export default class Chats extends View {
     for (const t of this.timers) { try { t?.cancel(); } catch { /* ignore */ } }
     this.timers = [];
     try { this.folderWatch?.cancel(); } catch { /* ignore */ }
+    stopsEnd(this);
     try { this.listFocus?.release(); } catch { /* ignore */ }
     try { this.scroll?.release(); } catch { /* ignore */ }
     try { this.listScroll?.release(); } catch { /* ignore */ }
@@ -815,11 +821,13 @@ export default class Chats extends View {
       this.queueImageCache(cached.messages, cx);
       const tInfo = this.index?.threads?.[threadId];
       if (tInfo?.lastAt) this.markSeen(threadId, tInfo.lastAt);
+      if (this.kbFocus) this.listFocus.focus();
       cx.notify();
     } else {
       // Paint switched peer tab immediately while disk read runs.
       this.messages = [];
       this.loadedThreadId = threadId;
+      if (this.kbFocus) this.listFocus.focus();
       cx.notify();
     }
 
@@ -885,17 +893,47 @@ export default class Chats extends View {
     this.selectedThreadId = null;
     this.hot = null;
     this.expandedMsgs.clear();
+    if (this.kbFocus && this.onStop() !== `chats-scope-${scope}`) this.listFocus.focus();
     cx.notify();
     this.runAsync(cx, (acx) => this.reloadIndex(acx, false));
   }
 
+  focusStop(id, cx) {
+    return focusStop(this, id, cx);
+  }
+
+  onStop() {
+    return onStop(this);
+  }
   toggleLocal(cx) {
     this.localOpen = !this.localOpen;
+    if (!this.localOpen && this.kbFocus) {
+      const cur = this.onStop?.();
+      if (cur && cur.startsWith("chats-urow-")) {
+        const threadId = cur.slice("chats-urow-".length);
+        if (this.currentSections().local.some((r) => r.threadId === threadId)) {
+          this.focusStop?.("chats-section-local", cx);
+        }
+      }
+    }
     cx.notify();
   }
 
   togglePeerSection(id, cx) {
-    if (!this.foldedPeers.delete(id)) this.foldedPeers.add(id);
+    const wasFolded = this.foldedPeers.delete(id);
+    if (!wasFolded) {
+      this.foldedPeers.add(id);
+      if (this.kbFocus) {
+        const cur = this.onStop?.();
+        if (cur && cur.startsWith("chats-row-")) {
+          const threadId = cur.slice("chats-row-".length);
+          const sec = this.peerSections(this.currentPeers()).find((s) => s.id === id);
+          if (sec?.peers?.some((p) => p.threadId === threadId)) {
+            this.focusStop?.(`chats-section-${id}`, cx);
+          }
+        }
+      }
+    }
     cx.notify();
   }
 
@@ -918,6 +956,7 @@ export default class Chats extends View {
     this.peerCursorId = next.threadId;
     const child = this.peerRowIndex.get(next.threadId);
     if (child !== undefined) this.scroll.scroll_to_item(child);
+    this.focusStop?.(`chats-row-${next.threadId}`, cx);
     cx.notify();
   }
 
@@ -943,6 +982,7 @@ export default class Chats extends View {
     this.cursorId = next.threadId;
     const child = this.listRowIndex.get(next.threadId);
     if (child !== undefined) this.listScroll.scroll_to_item(child);
+    this.focusStop?.(`chats-urow-${next.threadId}`, cx);
     cx.notify();
   }
 
@@ -958,12 +998,29 @@ export default class Chats extends View {
   }
 
   closeThread(cx) {
+    const returnId = this.openId || this.cursorId;
     this.openId = null;
     this.inspecting = false;
     this.selMsgId = null;
     this.selectedThreadId = null;
     this.hot = null;
     this.expandedMsgs.clear();
+    if (this.kbFocus) {
+      if (!returnId || !this.focusStop(`chats-urow-${returnId}`, cx)) this.listFocus.focus();
+    }
+    cx.notify();
+  }
+
+  backToPeerList(cx) {
+    const returnId = this.selectedThreadId || this.peerCursorId;
+    this.showAll = true;
+    this.selectedThreadId = null;
+    this.inspecting = false;
+    this.selMsgId = null;
+    this.expandedMsgs.clear();
+    if (this.kbFocus) {
+      if (!returnId || !this.focusStop(`chats-row-${returnId}`, cx)) this.listFocus.focus();
+    }
     cx.notify();
   }
 
@@ -982,6 +1039,9 @@ export default class Chats extends View {
   toggleInspector(cx) {
     if (this.messages.length === 0) return;
     this.inspecting = !this.inspecting;
+    if (this.kbFocus) {
+      if (!this.focusStop("chats-hdr-inspect", cx)) this.listFocus.focus();
+    }
     cx.notify();
   }
 
@@ -993,9 +1053,17 @@ export default class Chats extends View {
     this.selMsgId = next;
     const child = this.msgRowIndex.get(next);
     if (child !== undefined) this.scroll.scroll_to_item(child);
+    this.focusStop?.(`chats-msg-${next}`, cx);
     cx.notify();
   }
 
+  closeInspector(cx) {
+    this.inspecting = false;
+    if (this.kbFocus) {
+      if (!this.focusStop("chats-hdr-inspect", cx)) this.listFocus.focus();
+    }
+    cx.notify();
+  }
   jumpTo(address, cx) {
     if (!address) return;
     this.hot = null;
@@ -1085,6 +1153,7 @@ export default class Chats extends View {
 
   onCommand(c, cx) {
     if (c === "focus") {
+      this.kbFocus = true;
       this.listFocus.focus();
       cx.notify();
     } else if (c === "refresh") {
@@ -1102,9 +1171,7 @@ export default class Chats extends View {
         const pick = peers.find((p) => p.threadId === this.peerCursorId) || this.visiblePeers(peers)[0] || peers[0];
         if (pick) this.selectThread(pick.threadId, cx);
       } else {
-        this.showAll = true;
-        this.inspecting = false;
-        cx.notify();
+        this.backToPeerList(cx);
       }
     } else if (c === "scope") {
       this.setScope(otherScope(this.currentScope()), cx);
@@ -1127,29 +1194,30 @@ export default class Chats extends View {
     }
     // Single-letter actions only on a bare key: ⌘A, ⌃⌥P and the like belong to the keymap, not to Chats.
     if (k !== "escape" && chordHeld(e.modifiers)) return;
+    if (k === "tab") {
+      this.kbFocus = true;
+      topUpStops(this, cx);
+      return;
+    }
+    this.kbFocus = true;
+    topUpStops(this, cx);
     const done = () => cx.stop_propagation();
     if (k === "escape") {
       // Esc backs out one level at a time: inspector, open thread, then the panel.
       if (this.inspecting) this.toggleInspector(cx);
       else if (computer && this.openId) this.closeThread(cx);
       else if (!computer && !ui.showList && ui.canBackToPeerList) {
-        this.showAll = true;
-        this.selectedThreadId = null;
-        this.inspecting = false;
-        this.selMsgId = null;
-        this.expandedMsgs.clear();
-        cx.notify();
+        this.backToPeerList(cx);
       } else this.leavePanel();
       return done();
     }
-    if (k === "s" || k === "m" || k === "tab") {
+    if (k === "s" || k === "m") {
       this.setScope(otherScope(ui.scope), cx);
       return done();
     }
     const inThread = ui.mode === "remote" || ui.mode === "local" || (ui.mode === "peers" && !ui.showList);
     if (k === "i" && inThread && this.messages.length > 0) {
-      this.inspecting = !this.inspecting;
-      cx.notify();
+      this.toggleInspector(cx);
       return done();
     }
     if (this.inspecting) return;
@@ -1183,9 +1251,7 @@ export default class Chats extends View {
     }
     if (k === "a" && computer) return;
     if (k === "a") {
-      this.showAll = true;
-      this.inspecting = false;
-      cx.notify();
+      this.backToPeerList(cx);
       cx.stop_propagation();
     } else if (k === "p" && activePeer && !activePeer.exited && !activePeer.external && activePeer.peerAddress !== "human") {
       run("terminal.peek", { terminal: activePeer.peerAddress });
@@ -1193,6 +1259,41 @@ export default class Chats extends View {
     } else if (k === "f" && activePeer && !activePeer.exited && !activePeer.external && activePeer.peerAddress !== "human") {
       run("agent.focus", { terminal: activePeer.peerAddress });
       cx.stop_propagation();
+    }
+  }
+
+  onKeyUp(e, cx) {
+    if (String(e.key || "").toLowerCase() !== "tab") return;
+    this.kbFocus = true;
+    topUpStops(this, cx);
+    const id = onStop(this);
+    if (id) this.syncFocusTarget(id);
+    cx.notify();
+  }
+
+  /** Keep list/message cursors and scroll position aligned with whichever stop Tab landed on. */
+  syncFocusTarget(id) {
+    if (id.startsWith("chats-row-")) {
+      const threadId = id.slice("chats-row-".length);
+      this.peerCursorId = threadId;
+      const child = this.peerRowIndex.get(threadId);
+      if (child !== undefined) this.scroll.scroll_to_item(child);
+    } else if (id.startsWith("chats-urow-")) {
+      const threadId = id.slice("chats-urow-".length);
+      this.cursorId = threadId;
+      const child = this.listRowIndex.get(threadId);
+      if (child !== undefined) this.listScroll.scroll_to_item(child);
+    } else if (id.startsWith("chats-msg-")) {
+      const msgId = id.slice("chats-msg-".length);
+      this.selMsgId = msgId;
+      const child = this.msgRowIndex.get(msgId);
+      if (child !== undefined) this.scroll.scroll_to_item(child);
+    } else {
+      const child = this.stopScrollIndex.get(id);
+      if (child !== undefined) {
+        const handle = this.openId || this.selectedThreadId ? this.scroll : (this.currentScope() === SCOPE_COMPUTER ? this.listScroll : this.scroll);
+        handle.scroll_to_item(child);
+      }
     }
   }
 
@@ -1205,10 +1306,12 @@ export default class Chats extends View {
 
   renderPeerRow(t, font, p, now) {
     const active = p.threadId === this.peerCursorId;
+    const rowId = `chats-row-${p.threadId}`;
+    const rootRing = Boolean(active && this.kbFocus && this.listFocus?.is_focused?.());
     const prev = cleanPreviewMemo(p.lastPreview);
     const relTime = formatRelativeTime(p.lastAt, now);
-    return h_flex()
-      .id(`chats-row-${p.threadId}`)
+    const row = h_flex()
+      .id(rowId)
       .w_full()
       .flex_none()
       .px(8)
@@ -1221,6 +1324,7 @@ export default class Chats extends View {
       .cursor_pointer()
       .role("button")
       .accessibility_label(`Open chat with ${p.peerName}`)
+      .when(rootRing, (el) => el.aria_active_descendant())
       .on_click((_e, cx) => this.selectThread(p.threadId, cx))
       .child(
         div()
@@ -1270,6 +1374,8 @@ export default class Chats extends View {
               ),
           ),
       );
+    const wrapped = stop(this, t, rowId, row, RADIUS.lg, { act: (cx) => this.selectThread(p.threadId, cx) });
+    return rootRing ? withFocusRing(wrapped, t, RADIUS.lg) : wrapped;
   }
 
   renderAllList(t, font, peers) {
@@ -1286,11 +1392,13 @@ export default class Chats extends View {
 
     for (const { id, label, foldable, peers: rows } of sections) {
       const open = !foldable || !this.foldedPeers.has(id);
+      if (foldable) this.stopScrollIndex.set(`chats-section-${id}`, items.length);
       items.push(
         U.sectionLabel(t, KIT, id, label, open ? null : String(rows.length), {
           first: items.length === 0,
           onClick: foldable ? (cx) => this.togglePeerSection(id, cx) : null,
           open: foldable ? open : null,
+          view: this,
         }),
       );
       if (!open) continue;
@@ -1324,7 +1432,7 @@ export default class Chats extends View {
     const topMargin = first && compact ? 0 : 6;
 
     if (att.isImage) {
-      return v_flex()
+      const card = v_flex()
         .id(attId)
         .when(topMargin > 0, (el) => el.mt(topMargin))
         .w(260)
@@ -1336,7 +1444,7 @@ export default class Chats extends View {
         .border_color(hot ? alpha(t.foreground, "28") : t.border)
         .cursor_pointer()
         .role("button")
-        .accessibility_label(`Open image ${att.name || ""}`)
+        .accessibility_label(`Open image ${att.name || ""}`.trim())
         .on_hover((on, cx) => this.setHot(attId, on, cx))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => {
@@ -1377,9 +1485,10 @@ export default class Chats extends View {
                 .child(att.name || "image"),
             ),
         );
+      return stop(this, t, attId, card, RADIUS.md, { act: () => this.openInFiles(att.path) });
     }
 
-    return h_flex()
+    const fileCard = h_flex()
       .id(attId)
       .when(topMargin > 0, (el) => el.mt(topMargin))
       .max_w_full()
@@ -1394,7 +1503,7 @@ export default class Chats extends View {
       .hover((s) => s.bg(t.hover))
       .cursor_pointer()
       .role("button")
-      .accessibility_label(`Open file ${att.name || ""}`)
+      .accessibility_label(`Open file ${att.name || ""}`.trim())
       .on_hover((on, cx) => this.setHot(attId, on, cx))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => {
@@ -1403,6 +1512,7 @@ export default class Chats extends View {
       })
       .child(svg(`${MOD}/icons/paperclip.svg`).size(13).flex_none().text_color(hot ? t.foreground : t.muted))
       .child(div().min_w(0).truncate().text_size(TEXT.body).font_medium().text_color(t.foreground).child(att.name || "attachment"));
+    return stop(this, t, attId, fileCard, RADIUS.md, { act: () => this.openInFiles(att.path) });
   }
 
   renderMessages(t, font, me, peer) {
@@ -1412,20 +1522,31 @@ export default class Chats extends View {
     const expandKeys = new Map();
 
     if (hiddenCount > 0) {
+      const loadMore = (cx) => {
+        const willClear = hiddenCount <= DEFAULT_MSG_WINDOW;
+        this.msgWindow += DEFAULT_MSG_WINDOW;
+        if (willClear && this.kbFocus) this.listFocus.focus();
+        cx.notify();
+      };
+      this.stopScrollIndex.set("chats-load-earlier", items.length);
       items.push(
         h_flex()
           .w_full()
           .py(4)
           .justify_center()
           .child(
-            button(t, "chats-load-earlier", {
-              variant: "outline",
-              text: "Show earlier",
-              act: (cx) => {
-                this.msgWindow += DEFAULT_MSG_WINDOW;
-                cx.notify();
-              },
-            }),
+            stop(
+              this,
+              t,
+              "chats-load-earlier",
+              button(t, "chats-load-earlier", {
+                variant: "outline",
+                text: "Show earlier",
+                act: loadMore,
+              }),
+              RADIUS.lg,
+              { act: loadMore },
+            ),
           ),
       );
     }
@@ -1460,7 +1581,21 @@ export default class Chats extends View {
 
       const metaRow = sameAsPrev ? null : U.messageMeta(t, senderName, m.ts);
 
-      const bubble = v_flex()
+      const msgItemIdx = items.length;
+      const msgStopId = `chats-msg-${m.id ?? i}`;
+      const clockText = formatClock(m.ts);
+      const msgSummary = cleanPreviewMemo(bodyText).text.slice(0, 80);
+      const msgLabel = [
+        `Message from ${senderName}`,
+        clockText || null,
+        msgSummary || (atts.length ? `${atts.length} ${atts.length === 1 ? "attachment" : "attachments"}` : null),
+      ].filter(Boolean).join(" · ");
+      if (mv && mv.clip.truncated) {
+        this.stopScrollIndex.set(`chats-expand-${expandKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`, msgItemIdx);
+      }
+      atts.forEach((_att, j) => this.stopScrollIndex.set(`chat-att-${i}-${j}`, msgItemIdx));
+
+      const bubbleEl = v_flex()
         .id(`chats-lmsg-${i}`)
         .max_w_full()
         .when(isMediaOnly, (el) => el.px(8).py(4))
@@ -1485,6 +1620,16 @@ export default class Chats extends View {
             .map((att, j) => this.renderAttachment(t, font, att, `${i}-${j}`, { compact: !showText, first: j === 0 }))
             .filter(Boolean),
         );
+      const bubble = stop(this, t, msgStopId, bubbleEl, RADIUS.lg, {
+        role: "button",
+        label: msgLabel,
+        selected,
+        act: (cx) => {
+          this.selMsgId = m.id;
+          if (mv && mv.clip.truncated) this.toggleExpandMessage(expandKey, cx);
+          else cx.notify();
+        },
+      });
 
       const bubbleCol = v_flex()
         .min_w(0)
@@ -1533,6 +1678,12 @@ export default class Chats extends View {
     const t = theme();
     const font = settings()?.font_family ?? "JetBrains Mono";
     const overlay = Boolean(props()?.overlay);
+    this.stopScrollIndex = new Map();
+    beginStops(this);
+    if (this.panelFocused != null && this.panelFocused !== this.lastPanelFocused) {
+      this.lastPanelFocused = this.panelFocused;
+      this.kbFocus = true;
+    }
 
     if (!checking()) {
       const changed = this.applyFocusAndJump();
@@ -1637,14 +1788,19 @@ export default class Chats extends View {
       this.scroll.scroll_to_item(messages.length + 64);
     }
 
-    return v_flex()
+    const tree = v_flex()
       .id("chats-root")
       .size_full()
       .bg(t.background)
       .key_context("chats")
       .track_focus(this.listFocus)
-      .on_mouse_down("left", () => this.listFocus.focus())
+      .on_mouse_down("left", (_e, cx) => {
+        this.kbFocus = false;
+        this.listFocus.focus();
+        cx.notify();
+      })
       .on_key_down((e, cx) => this.onKey(e, cx, activePeer, ui))
+      .on_key_up((e, cx) => this.onKeyUp(e, cx))
       .when(overlay, (el) =>
         el.child(
           h_flex()
@@ -1658,13 +1814,20 @@ export default class Chats extends View {
             .border_color(t.border)
             .child(div().text_size(TEXT.title).font_semibold().text_color(t.foreground).child("Agent Chat"))
             .child(
-              button(t, "chats-overlay-close", { icon: `${MOD}/icons/x.svg`, label: "Close Agent Chat", act: () => closeOverlay(props().overlay) }),
+              stop(
+                this,
+                t,
+                "chats-overlay-close",
+                button(t, "chats-overlay-close", { icon: `${MOD}/icons/x.svg`, label: "Close Agent Chat", act: () => closeOverlay(props().overlay) }),
+                RADIUS.lg,
+                { act: () => closeOverlay(props().overlay) },
+              ),
             ),
         ),
       )
       // Scope bar is rendered ONLY in List / Empty views — never stacked on top of an open thread.
       .when(!inThread, (el) =>
-        el.child(U.scopeBar(this, t, scope)),
+        el.child(U.scopeBar(this, t, KIT, scope)),
       )
       // This agent: peer list (Active + collapsible Exited) or unified single-header thread view.
       .when(!computer && Boolean(me && peers.length > 0) && showPeerList, (el) =>
@@ -1681,12 +1844,7 @@ export default class Chats extends View {
               hasMessages: messages.length > 0,
               onBack: (cx) => {
                 if (canBackToPeerList) {
-                  this.showAll = true;
-                  this.selectedThreadId = null;
-                  this.inspecting = false;
-                  this.selMsgId = null;
-                  this.expandedMsgs.clear();
-                  cx.notify();
+                  this.backToPeerList(cx);
                 } else {
                   this.setScope(SCOPE_COMPUTER, cx);
                 }
@@ -1755,5 +1913,7 @@ export default class Chats extends View {
               : this.renderMessages(t, font, openRow.me, openRow.peer),
           ),
       );
+    reclaimStops(this);
+    return tree;
   }
 }
