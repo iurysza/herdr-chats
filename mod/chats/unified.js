@@ -8,7 +8,6 @@ import {
   DEFAULT_MSG_WINDOW,
   FILTERS,
   SCOPES,
-  SCOPE_COMPUTER,
   annotateMessageBursts,
   boundaryLabel,
   cleanPreviewMemo,
@@ -273,18 +272,14 @@ function wakeReceiptChip(view, t, font, K, w, id, alive) {
     .when(!alive, (el) => el.child(div().text_size(TEXT.micro).text_color(t.dim).child("closed")));
 }
 
-/**
- * List-view top bar: segmented switcher (`This agent` | `My Computer`) + focused agent label + `s` keycap.
- * Always has clean `px(12)` + `overflow_hidden()` so narrow/docked widths never clip on the left.
- */
-export function scopeBar(view, t, font, K, scope, focusName) {
+/** List-view top bar: which chats the list shows. */
+export function scopeBar(view, t, scope) {
   return h_flex()
     .id("chats-scope-bar")
     .flex_none()
     .w_full()
-    .h(42)
+    .h(40)
     .px(12)
-    .gap(8)
     .items_center()
     .overflow_hidden()
     .bg(t.chrome)
@@ -296,21 +291,9 @@ export function scopeBar(view, t, font, K, scope, focusName) {
         value: scope,
         pick: (id, cx) => view.setScope(id, cx),
         cellId: (id) => `chats-scope-${id}`,
-        wrap: (cell, s) => cell.cursor_pointer().accessibility_label(`Show ${s.label}`),
+        wrap: (cell, s) => cell.cursor_pointer().accessibility_label(`Show ${s.label}`).tooltip(`${s.label} (s)`),
       }),
-    )
-    .when(scope !== SCOPE_COMPUTER && Boolean(focusName), (el) =>
-      el.child(
-        h_flex()
-          .flex_1()
-          .min_w(0)
-          .items_center()
-          .justify_end()
-          .child(div().min_w(0).truncate().text_size(TEXT.body).font_medium().text_color(t.muted).child(focusName)),
-      ),
-    )
-    .when(scope === SCOPE_COMPUTER || !focusName, (el) => el.child(div().flex_1().min_w(0)))
-    .child(K.keycap("s", t, font));
+    );
 }
 
 /** Inline filter chips with counts shown when non-zero. */
@@ -950,42 +933,5 @@ export function inspector(view, t, font, K, message, thread, live) {
               ),
           ),
         ),
-    );
-}
-
-/** Cohesive hairline-separated footer bar: contextual keycaps left, optional muted status note right. */
-export function footer(t, font, K, hints, note = null) {
-  return h_flex()
-    .id("chats-footer")
-    .flex_none()
-    .w_full()
-    .h(30)
-    .px(12)
-    .gap(10)
-    .items_center()
-    .overflow_hidden()
-    .bg(t.chrome)
-    .border_t_1()
-    .border_color(t.border)
-    .children(
-      hints.map(([key, label]) =>
-        h_flex()
-          .flex_none()
-          .gap(4)
-          .items_center()
-          .child(K.keycap(key, t, font))
-          .child(div().text_size(TEXT.label).text_color(t.dim).child(label)),
-      ),
-    )
-    .child(div().flex_1().min_w(4))
-    .when(Boolean(note), (el) =>
-      el.child(
-        div()
-          .min_w(0)
-          .truncate()
-          .text_size(TEXT.label)
-          .text_color(t.dim)
-          .child(note),
-      ),
     );
 }

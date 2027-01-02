@@ -63,7 +63,6 @@ import {
   normalizeProgram,
   otherScope,
   parseIndex,
-  partitionPeers,
   peerSections,
   peersForAgent,
   projectIdentity,
@@ -78,7 +77,7 @@ import {
 } from "./model.js";
 import { blank } from "./ui/parts.js";
 import { button } from "./ui/button.js";
-import { BADGE, RADIUS, ROW, TEXT } from "./ui/tokens.js";
+import { RADIUS, ROW, TEXT } from "./ui/tokens.js";
 
 const MOD = "mods/chats";
 const STORE_REL = ".local/state/herdr-chats";
@@ -100,26 +99,6 @@ function alpha(hex, a) {
 }
 
 const withMono = (font, el) => el.font_family(font);
-
-function keycap(label, t, font) {
-  return div()
-    .min_w(BADGE.sm.h)
-    .h(BADGE.sm.h)
-    .px(BADGE.sm.px)
-    .flex()
-    .flex_none()
-    .items_center()
-    .justify_center()
-    .rounded(RADIUS.sm)
-    .bg(t.surface)
-    .border_1()
-    .border_color(alpha(t.foreground, "14"))
-    .font_family(font)
-    .text_size(BADGE.sm.text)
-    .font_medium()
-    .text_color(t.muted)
-    .child(label);
-}
 
 function programBadge(t, font, programKey, programObj, size = 18, radius = RADIUS.sm) {
   if (programObj?.icon) {
@@ -167,7 +146,7 @@ function programBadge(t, font, programKey, programObj, size = 18, radius = RADIU
 }
 
 /** What unified.js needs from this file to draw in the same visual language. */
-const KIT = { MOD, alpha, withMono, keycap, programBadge };
+const KIT = { MOD, alpha, withMono, programBadge };
 
 function isSyntheticPutMessage(m, atts) {
   if (!atts.length) return false;
@@ -492,14 +471,6 @@ export default class Chats extends View {
     const { visible, hiddenCount } = windowMessages(messages, limit);
     const value = { visible, hiddenCount, annotated: annotateMessageBursts(visible, dayBounds(Date.now())) };
     this.annotatedCache = { messages, limit, todayStart, value };
-    return value;
-  }
-
-  /** True when any of `messages` (the drawn window) can be expanded. Cached per array. */
-  anyExpandable(messages) {
-    if (this.expandableFor?.messages === messages) return this.expandableFor.value;
-    const value = messages.some((m) => Boolean(m.text) && messageView(m).clip.truncated);
-    this.expandableFor = { messages, value };
     return value;
   }
 
@@ -1768,7 +1739,6 @@ export default class Chats extends View {
     const remoteOpen = Boolean(openRow && openRow.kind !== "local");
     const localOpen = Boolean(openRow && openRow.kind === "local");
 
-    const { exited: exitedPeers } = partitionPeers(peers);
     if (!computer && showPeerList) {
       const flatPeers = this.visiblePeers(peers);
       if (!flatPeers.some((p) => p.threadId === this.peerCursorId)) this.peerCursorId = flatPeers[0]?.threadId ?? null;
@@ -1825,30 +1795,6 @@ export default class Chats extends View {
       this.scroll.scroll_to_item(messages.length + 64);
     }
 
-    let hints;
-    let note = null;
-    if (inspected) {
-      hints = [["i", "close"], ["esc", "back"]];
-    } else if (mode === "list") {
-      hints = [["↑↓", "move"], ["↵", "open"], ["f", "filter"], ["s", "scope"]];
-    } else if (inThread) {
-      note = headerMeta?.readOnlyNote || null;
-      // Enter expands a message on screen, so only the drawn window matters for the hint.
-      const anyExpandable = this.anyExpandable(this.annotatedWindow(messages, this.msgWindow).visible);
-      hints = [
-        ...(anyExpandable ? [["↵", "expand"]] : []),
-        ...(messages.length > 0 ? [["i", "inspect"]] : []),
-        ...(headerMeta?.jumpAddress ? [["⌘↵", headerMeta.jumpAddress]] : []),
-        ["esc", computer || canBackToPeerList ? "back" : "terminal"],
-      ];
-    } else {
-      hints = [
-        ...(peers.length > 0 ? [["↑↓", "move"], ["↵", "open"]] : []),
-        ...(exitedPeers.length > 0 ? [["c", "closed"]] : []),
-        ["s", "scope"],
-      ];
-    }
-
     return v_flex()
       .id("chats-root")
       .size_full()
@@ -1876,7 +1822,7 @@ export default class Chats extends View {
       )
       // Scope bar is rendered ONLY in List / Empty views — never stacked on top of an open thread.
       .when(!inThread, (el) =>
-        el.child(U.scopeBar(this, t, font, KIT, scope, me && !me.isShell ? me.name : null)),
+        el.child(U.scopeBar(this, t, scope)),
       )
       // This agent: peer list (Active + collapsible Exited) or unified single-header thread view.
       .when(!computer && Boolean(me && peers.length > 0) && showPeerList, (el) =>
@@ -1968,7 +1914,6 @@ export default class Chats extends View {
               ? U.inspector(this, t, font, KIT, inspected, inspectedThread, live)
               : this.renderMessages(t, font, openRow.me, openRow.peer, live),
           ),
-      )
-      .child(U.footer(t, font, KIT, hints, note));
+      );
   }
 }
