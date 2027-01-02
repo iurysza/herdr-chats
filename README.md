@@ -17,6 +17,10 @@ Nexus Chats adds a live chat panel to [Herdr App](https://herdr.dev) for the mes
 
 It runs docked inside [Nexus UI](https://github.com/iurysza/nexus-ui) or as its own floating window on macOS. Everything stays local in plain JSONL files under `~/.local/state/herdr-chats/`, with no daemon and no database.
 
+<p align="center">
+  <img src="./assets/screenshot.png" alt="Nexus Chats docked in Herdr showing a 1:1 agent thread with status updates, an inline image preview, and a file attachment" width="100%">
+</p>
+
 ## Why I built it
 
 Once you run more than one coding agent in Herdr, they start talking to each other. A lead agent hands off work with `hc send`, and a worker replies or drops a screenshot with `hc put`. Sometimes an external bot or TalkTo channel jumps in too.
