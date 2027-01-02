@@ -44,7 +44,7 @@ The panel has a scope switch at the top (`s` toggles it).
 
 | Scope | Shows |
 | --- | --- |
-| **This terminal** | The focused agent's 1:1 `hc` threads. The default when the focused agent has peers. |
+| **This agent** | The focused agent's 1:1 `hc` threads. The default when the focused agent has peers. |
 | **My Computer** | Everything that crossed or stayed inside this Mac: TalkTo channels, remote actors (TalkTo direct chats and bot threads, grouped by actor) and live local pairs. The default when no agent is focused or it has no peers. |
 
 In My Computer each row carries a trace line: the boundary the last message crossed (`ext→local`, `local→ext`, `local↔local`) and `⚡ <terminal>` when the conversation woke a local terminal. The filter row narrows the list to `All`, `External`, `Local` or `Woke me`. Remote threads are read-only: the transcript shows `⚡ woke <terminal>` under each message that was delivered to a local session, and `via <terminal>` under each message a local session sent. `i` shows the raw provenance of the selected message.
@@ -72,14 +72,14 @@ All four writers (`hc` shim, structured logger, bot bridge, TalkTo logger) also 
 
 ## Structured messages
 
-A tool that delivers messages itself, such as `proj`, pipes one JSON object to `bin/log-chat.mjs`:
+A tool that delivers messages itself, such as a project CLI, pipes one JSON object to `bin/log-chat.mjs`:
 
 ```sh
 echo '{"id":"tsk_1-reply","transport":"proj-reply","from":{"terminal":"t12"},"to":{"bot":"grokbot"},"text":"All green","meta":{"project":"demo","taskId":"tsk_1"}}' \
   | ~/.local/share/herdr-chats/bin/log-chat.mjs
 ```
 
-- Each of `from` and `to` names one of `terminal` (looked up with `hc get --json`), `bot` (an external bot such as `hal` or `grokbot/hal`) or `actor` (a local tool such as `proj` or `clockwork`). `name` and `program` are optional; for a terminal they are used only when the lookup fails.
+- Each of `from` and `to` names one of `terminal` (looked up with `hc get --json`), `bot` (an external bot such as `hal` or `grokbot/hal`) or `actor` (a local tool such as `clockwork`). `name` and `program` are optional; for a terminal they are used only when the lookup fails.
 - `transport` is one of `proj-tell`, `proj-reply`, `proj-report`, `proj-spawn`, `proj-crew`, `proj-watch`, `hc` or `grokbot-webhook`.
 - `meta` keeps only `project`, `taskId`, `cardId`, `channel`, `role` and `trigger`, up to 120 characters each. Other keys are dropped.
 - A message to the generic `grokbot` with a `taskId` goes to the thread of the named bot that sent that task.
@@ -129,10 +129,10 @@ When docked, Inbox cards show a peer-chat badge (highlighted on unread messages)
 
 | Key | Action |
 | --- | --- |
-| `s`, `m` or `Tab` | Switch scope between This terminal and My Computer |
+| `s`, `m` or `Tab` | Switch scope between This agent and My Computer |
 | `p` | Peek the active peer agent in a floating terminal overlay (`terminal.peek`) |
 | `f` | In a 1:1 thread, focus the peer agent terminal (`agent.focus`). In the My Computer list, move to the next filter (`shift-f` for the previous) |
-| `a` | This terminal: toggle the All peers overview when more than one peer exists |
+| `a` | This agent: toggle the All peers overview when more than one peer exists |
 | `up` / `down`, `k` / `j` | My Computer: move through the list, or through the messages of a remote thread |
 | `enter` | My Computer: open the selected conversation |
 | `w`, `o`, `c` | This agent: fold or unfold Workers, Other projects or Closed |

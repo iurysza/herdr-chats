@@ -15,7 +15,7 @@ else
   echo "skip native logger checks (no blood compiler)"
 fi
 
-# One file at a time: the loggers give `hc get` 800 ms, which a busy machine misses with every file running at once.
+# One file at a time: the loggers give `hc get` 1.5 s at most, which a busy machine misses with every file running at once.
 node --test --test-concurrency=1 "$repo"/tests/*.test.mjs || fail=1
 for f in "$mod"/check-*.cjs; do node "$f" || fail=1; done
 

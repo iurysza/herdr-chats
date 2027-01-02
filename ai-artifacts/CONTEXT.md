@@ -43,7 +43,7 @@ A standalone `hc put` event that did not merge into a following `hc send` within
 _Avoid_: orphan attachment
 
 **Scope**:
-Which conversations the panel lists. *This terminal* is the focused agent's 1:1 threads. *My Computer* is every conversation that crossed or stayed inside this Mac.
+Which conversations the panel lists. *This agent* is the focused agent's 1:1 threads. *My Computer* is every conversation that crossed or stayed inside this Mac.
 _Avoid_: mode, view, tab
 
 **Boundary**:
