@@ -4,8 +4,8 @@
 import { div } from "gpui-kit";
 import { RADIUS } from "./ui/tokens.js";
 
-const POOL = 64;
-const LOW_WATER = 16;
+const POOL = 160;
+const LOW_WATER = 32;
 
 /**
  * Allocate the focus-handle pool in init() (GPUI forbids creating focus handles during render).
@@ -16,7 +16,26 @@ const LOW_WATER = 16;
 export function stopsInit(view, cx, { keyboard = false } = {}) {
   const free = Array.from({ length: POOL }, () => cx.focus_handle());
   view.kbFocus = Boolean(keyboard);
-  view.fs = { handles: new Map(), free, own: new Set(free) };
+  view.fs = { handles: new Map(), free, own: new Set(free), used: new Set(), misses: 0 };
+}
+
+/** Mark the start of a render pass so unused handles from unmounted views can be reclaimed. */
+export function beginStops(view) {
+  const s = view?.fs;
+  if (!s) return;
+  s.used.clear();
+  s.misses = 0;
+}
+
+/** Return handles for unmounted stops back to the free pool so long sessions never exhaust handles. */
+export function reclaimStops(view) {
+  const s = view?.fs;
+  if (!s) return;
+  for (const [id, h] of s.handles) {
+    if (s.used.has(id) || h?.is_focused?.()) continue;
+    s.handles.delete(id);
+    if (s.own.has(h)) s.free.push(h);
+  }
 }
 
 /** Release all pooled focus handles in close(). */
@@ -35,22 +54,26 @@ export function stopsEnd(view) {
 export function topUpStops(view, cx) {
   const s = view?.fs;
   if (!s || typeof cx?.focus_handle !== "function") return;
-  while (s.free.length < LOW_WATER) {
+  const need = Math.max(LOW_WATER, s.misses + LOW_WATER);
+  while (s.free.length < need) {
     const h = cx.focus_handle();
     s.own.add(h);
     s.free.push(h);
   }
+  s.misses = 0;
 }
 
 /** Get or claim a stable focus handle for `id`. Returns null if the pool is exhausted. */
 export function handleOf(view, id) {
   const s = view?.fs;
   if (!s || !id) return null;
+  s.used.add(id);
   let h = s.handles.get(id);
   if (!h && s.free.length) {
     h = s.free.pop();
     s.handles.set(id, h);
   }
+  if (!h) s.misses++;
   return h ?? null;
 }
 

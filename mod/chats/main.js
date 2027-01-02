@@ -27,7 +27,7 @@ import {
   window as appWindow,
 } from "herdr";
 import { askPanelFocus, slotInFront, watchPanelFocus } from "./panel-focus.js";
-import { focusStop, onStop, stop, stopsEnd, stopsInit, topUpStops, withFocusRing } from "./focus.js";
+import { beginStops, focusStop, onStop, reclaimStops, stop, stopsEnd, stopsInit, topUpStops, withFocusRing } from "./focus.js";
 import { uiSurface } from "./ui-surface.js";
 import * as U from "./unified.js";
 import {
@@ -1854,6 +1854,7 @@ export default class Chats extends View {
     const font = settings()?.font_family ?? "JetBrains Mono";
     const overlay = Boolean(props()?.overlay);
     this.stopScrollIndex = new Map();
+    beginStops(this);
     if (this.panelFocused !== this.lastPanelFocused) {
       this.lastPanelFocused = this.panelFocused;
       this.kbFocus = true;
@@ -1988,7 +1989,7 @@ export default class Chats extends View {
       ];
     }
 
-    return v_flex()
+    const tree = v_flex()
       .id("chats-root")
       .size_full()
       .bg(t.background)
@@ -2116,5 +2117,7 @@ export default class Chats extends View {
           ),
       )
       .child(U.footer(t, font, KIT, hints, note));
+    reclaimStops(this);
+    return tree;
   }
 }
