@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
+import { parseChatLink } from "../mod/chats/model.js";
 
 const MODEL = path.resolve(import.meta.dirname, "../mod/chats/model.js");
 
@@ -18,4 +19,9 @@ test("Today and Yesterday hold on the days the clocks change", () => {
     ]));`;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, TZ: "Europe/Berlin" } });
   assert.deepEqual(JSON.parse(r.stdout), ["Today", "Yesterday", "Mar 28"], r.stderr);
+});
+
+test("a chat link with a broken escape is not ours, and does not throw", () => {
+  assert.equal(parseChatLink({ kind: "url", url: "herdr-chat://t1%/t2" }), null);
+  assert.equal(parseChatLink({ kind: "url", url: "herdr-chat://vps%2Ft3/t2" }).from, "vps/t3");
 });

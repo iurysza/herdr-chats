@@ -706,8 +706,13 @@ export function parseChatLink(link) {
   if (link.kind === "url" && typeof link.url === "string") {
     const m = /^herdr-chat:\/\/([^/?#]+)(?:\/([^/?#]+))?/.exec(link.url);
     if (m) {
-      const a = decodeURIComponent(m[1]);
-      const b = m[2] ? decodeURIComponent(m[2]) : null;
+      let a, b;
+      try {
+        a = decodeURIComponent(m[1]);
+        b = m[2] ? decodeURIComponent(m[2]) : null;
+      } catch {
+        return null; // a broken % escape
+      }
       return b
         ? { threadId: pairIdFor(a, b), from: a, to: b }
         : { threadId: a, from: null, to: null };
