@@ -1726,7 +1726,6 @@ export default class Chats extends View {
       ? threadHeaderMeta({
           mode: remoteOpen ? "remote" : mode,
           row: openRow,
-          thread: openThread,
           me: localOpen ? openRow.me : me,
           peer: activePeer,
           jump,
@@ -1837,7 +1836,6 @@ export default class Chats extends View {
             U.threadHeader(this, t, font, KIT, {
               mode: "remote",
               row: openRow,
-              thread: openThread,
               jump,
               live,
               hasMessages: messages.length > 0,

@@ -1567,47 +1567,9 @@ export function formatRelativeTime(ts, now = Date.now()) {
   return formatDayFast(ts, bounds);
 }
 
-/** Human-readable harness label for list and header chips. */
-export function programDisplayLabel(programKey) {
-  const norm = normalizeProgram(programKey);
-  if (!norm) return null;
-  if (norm === "grokbot" || norm.startsWith("grokbot:")) return "Bot";
-  if (norm === "pi") return "Pi";
-  if (norm === "claude") return "Claude";
-  if (norm === "codex") return "Codex";
-  if (norm === "agy") return "Agy";
-  if (norm === "cursor") return "Cursor";
-  if (norm === "opencode") return "OpenCode";
-  if (norm === "human") return "Direct";
-  return norm.slice(0, 1).toUpperCase() + norm.slice(1);
-}
-
-/** Subtle transport/actor chip label for a My Computer list row (`TalkTo`, `Bot`, `Pi`, etc.). */
-export function transportChipLabel(row) {
-  if (!row) return null;
-  if (row.transport === "talkto") return "TalkTo";
-  if (row.transport === "grokbot-webhook" || row.external) return "Bot";
-  return programDisplayLabel(row.peer?.peerProgram || row.me?.programKey) || "hc";
-}
-
-/** Unified header view-model for any open thread (remote channel/DM, local/bot pair, or terminal peer). */
-export function threadHeaderMeta({ mode, row = null, thread = null, me = null, peer = null, jump = null, live = null }) {
-  if (mode === "remote" && row) {
-    const channel = row.kind === "channel";
-    const metaParts = channel
-      ? [thread?.serverName, row.memberCount ? `${row.memberCount} seen` : null, boundaryLabel(row.boundary)]
-      : [boundaryLabel(row.boundary), row.agentType || "TalkTo", thread?.serverName];
-    return {
-      title: row.title,
-      pairTitle: null,
-      subtitle: metaParts.filter(Boolean).join(" · "),
-      readOnly: true,
-      readOnlyNote: "Read-only · passive capture",
-      jumpAddress: jump?.live ? jump.address : null,
-      canPeek: false,
-      canBack: true,
-    };
-  }
+/** Header view-model for any open thread. `peers` is opened beside its agent, so it names only the other side. */
+export function threadHeaderMeta({ mode, row = null, me = null, peer = null, jump = null, live = null }) {
+  if (mode === "remote" && row) return { title: row.title, jumpAddress: jump?.live ? jump.address : null, canPeek: false };
   const activePeer = peer || row?.peer || null;
   const activeMe = me || row?.me || null;
   const external = Boolean(activePeer?.external || row?.external);
@@ -1620,23 +1582,12 @@ export function threadHeaderMeta({ mode, row = null, thread = null, me = null, p
     activePeer.peerAddress !== "human" &&
     (!live || live.has(activePeer.peerAddress)),
   );
-  const boundary = row?.boundary || (external ? "local→ext" : "local↔local");
-  const kindLabel = activePeer?.peerAddress === "human" ? "Direct" : external ? "Bot" : closed ? "Closed" : "Local hc";
-  const subtitle = [boundaryLabel(boundary), kindLabel].filter(Boolean).join(" · ");
   // Only expose jump/peek when the target peer terminal is actually live right now (never for closed workers or bots).
   const jumpAddress = peerLiveNow ? activePeer.peerAddress : null;
-  const peerAddressTag =
-    !external && activePeer?.peerAddress && activePeer.peerAddress !== "human" && activePeer.peerAddress !== activePeer.peerName
-      ? activePeer.peerAddress
-      : null;
+  const pair = mode === "local" && !external && activeMe?.name;
   return {
-    title: activePeer ? `${activeMe?.name || ""} ⇄ ${activePeer.peerName}`.trim() : (row?.title || "Chat"),
-    pairTitle: activeMe && activePeer ? { left: activeMe.name, right: activePeer.peerName, rightAddress: peerAddressTag } : null,
-    subtitle,
-    readOnly: external || closed,
-    readOnlyNote: external ? "Read-only · passive capture" : closed ? "Read-only · closed session" : null,
+    title: !activePeer ? (row?.title || "Chat") : pair ? `${activeMe.name} ↔ ${activePeer.peerName}` : activePeer.peerName,
     jumpAddress,
     canPeek: peerLiveNow,
-    canBack: true,
   };
 }

@@ -22,13 +22,10 @@ import {
   windowMessages,
 } from "./model.js";
 import { badge, blank, chip, count, sectionHead, sectionLabel as groupLabel, segmented } from "./ui/parts.js";
-import { button } from "./ui/button.js";
+import { GROUP_GAP, button } from "./ui/button.js";
 import { RADIUS, ROW, TEXT } from "./ui/tokens.js";
 
 const CLEAR = "#00000000";
-
-/** Quiet neutral tag for transport / actor / card labels (`TalkTo`, `Bot`, `Pi`). */
-export const quietChip = (t, label, { mono = false } = {}) => badge(t, undefined, label, { ink: t.muted, mono });
 
 /** Quiet topic label rendered above a bubble body when a message carries a structured `[topic]` prefix (no status pills or divider bars). */
 export function structuredHeaderStrip(t, font, K, parsed) {
@@ -425,17 +422,16 @@ export function computerEmpty(t, K) {
 }
 
 /** A 24px header button. Its press still reaches the root, which takes the keyboard. */
-function headerIconBtn(view, t, K, { id, icon, label, active = false, text = null, onClick, tooltip = label }) {
+function headerIconBtn(view, t, K, { id, icon, label, active = false, onClick }) {
   return button(t, id, {
     icon: `${K.MOD}/icons/${icon}.svg`,
-    text: text ?? undefined,
     label,
     on: active,
     color: active ? t.accent : undefined,
     hot: view.hot === id,
   })
     .cursor_pointer()
-    .tooltip(tooltip)
+    .tooltip(label)
     .on_hover((on, cx) => view.setHot(id, on, cx))
     .on_click((_e, cx) => {
       view.hot = null;
@@ -443,14 +439,10 @@ function headerIconBtn(view, t, K, { id, icon, label, active = false, text = nul
     });
 }
 
-/**
- * ONE unified, compact thread header (~48px) for every open conversation:
- * `< Back` + avatar/icon + bold title & single quiet metadata line + `i` inspector & `⌘↵` jump buttons.
- */
+/** The one header over an open thread: back, who it is with, and what can be done. */
 export function threadHeader(view, t, font, K, {
   mode,
   row = null,
-  thread = null,
   me = null,
   peer = null,
   jump = null,
@@ -459,37 +451,14 @@ export function threadHeader(view, t, font, K, {
   onBack,
   onPeek = null,
 }) {
-  const meta = threadHeaderMeta({ mode, row, thread, me, peer, jump, live });
-  const badge = mode === "remote" && row
-    ? rowBadge(t, font, K, row, ROW.sm, RADIUS.md)
-    : K.programBadge(t, font, peer?.peerProgram || me?.programKey, peer?.peerProgramObj || me?.program, ROW.sm, RADIUS.md);
-
-  const titleEl = meta.pairTitle
-    ? h_flex()
-        .w_full()
-        .min_w(0)
-        .gap(5)
-        .items_center()
-        .child(div().min_w(0).truncate().text_size(TEXT.title).font_medium().text_color(t.muted).child(meta.pairTitle.left))
-        .child(svg(`${K.MOD}/icons/arrow-left-right.svg`).size(11).flex_none().text_color(t.dim))
-        .child(div().min_w(0).truncate().text_size(TEXT.title).font_semibold().text_color(t.foreground).child(meta.pairTitle.right))
-        .when(Boolean(meta.pairTitle.rightAddress), (el) =>
-          el.child(quietChip(t, meta.pairTitle.rightAddress, { mono: true })),
-        )
-    : div()
-        .w_full()
-        .min_w(0)
-        .truncate()
-        .text_size(TEXT.title)
-        .font_semibold()
-        .text_color(t.foreground)
-        .child(meta.title);
+  const meta = threadHeaderMeta({ mode, row, me, peer, jump, live });
+  const closed = Boolean(peer?.exited);
 
   return h_flex()
     .id("chats-thread-header")
     .flex_none()
     .w_full()
-    .h(48)
+    .h(40)
     .px(12)
     .gap(8)
     .items_center()
@@ -498,21 +467,19 @@ export function threadHeader(view, t, font, K, {
     .border_b_1()
     .border_color(t.border)
     .child(headerIconBtn(view, t, K, { id: "chats-thread-back", icon: "chevron-left", label: "Back to chats (Esc)", onClick: onBack }))
-    .child(badge)
     .child(
-      v_flex()
+      h_flex()
         .flex_1()
         .min_w(0)
-        .gap(1)
-        .child(titleEl)
-        .when(Boolean(meta.subtitle), (el) =>
-          el.child(div().w_full().min_w(0).truncate().text_size(TEXT.label).text_color(t.dim).child(meta.subtitle)),
-        ),
+        .gap(8)
+        .items_center()
+        .child(div().min_w(0).truncate().text_size(TEXT.title).font_semibold().text_color(t.foreground).child(meta.title))
+        .when(closed, (el) => el.child(div().flex_none().text_size(TEXT.label).text_color(t.dim).child("Closed"))),
     )
     .child(
       h_flex()
         .flex_none()
-        .gap(5)
+        .gap(GROUP_GAP)
         .items_center()
         .when(meta.canPeek && Boolean(onPeek), (el) =>
           el.child(
@@ -529,7 +496,7 @@ export function threadHeader(view, t, font, K, {
             headerIconBtn(view, t, K, {
               id: "chats-hdr-inspect",
               icon: "info",
-              label: "Provenance inspector (i)",
+              label: "Message details (i)",
               active: Boolean(view.inspecting),
               onClick: (cx) => view.toggleInspector(cx),
             }),
@@ -540,8 +507,7 @@ export function threadHeader(view, t, font, K, {
             headerIconBtn(view, t, K, {
               id: "chats-hdr-jump",
               icon: "terminal",
-              text: "⌘↵",
-              label: `Jump to ${meta.jumpAddress} (⌘↵)`,
+              label: `Go to ${meta.jumpAddress} (⌘↵)`,
               onClick: (cx) => view.jumpTo(meta.jumpAddress, cx),
             }),
           ),

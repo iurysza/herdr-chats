@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, defaultScope, otherScope, boundaryLabel, remoteRow, localRows, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, programDisplayLabel, transportChipLabel, threadHeaderMeta });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, defaultScope, otherScope, boundaryLabel, remoteRow, localRows, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, threadHeaderMeta });`,
 );
 fn(exportsObj);
 
@@ -617,16 +617,11 @@ assert.equal(focusCalls, 1);
   assert.ok(clippedChars.preview.length <= 365);
   assert.ok(clippedChars.hiddenChars > 100);
 
-  // Relative timestamps & transport chips.
+  // Relative timestamps.
   assert.equal(U.formatRelativeTime(baseTs - 20_000, baseTs), "now");
   assert.equal(U.formatRelativeTime(baseTs - 4 * 60_000, baseTs), "4m");
   assert.equal(U.formatRelativeTime(baseTs - 2 * 3_600_000, baseTs), "2h");
   assert.equal(U.formatRelativeTime(baseTs - 86_400_000, baseTs), "Yesterday");
-  assert.equal(U.programDisplayLabel("pi"), "Pi");
-  assert.equal(U.programDisplayLabel("grokbot"), "Bot");
-  assert.equal(U.transportChipLabel({ transport: "talkto" }), "TalkTo");
-  assert.equal(U.transportChipLabel({ transport: "grokbot-webhook", external: true }), "Bot");
-  assert.equal(U.transportChipLabel({ transport: "hc", peer: { peerProgram: "claude" } }), "Claude");
 
   // Unified thread header view-model: jump only when target terminal is live right now (never for bots or closed workers).
   const liveTerms = new Map([
@@ -640,9 +635,6 @@ assert.equal(focusCalls, 1);
     peer: { peerName: "Grok Bot", peerAddress: "grokbot", external: true, exited: false },
     live: liveTerms,
   });
-  assert.equal(botHdr.subtitle, "local→ext · Bot");
-  assert.equal(botHdr.readOnly, true);
-  assert.equal(botHdr.readOnlyNote, "Read-only · passive capture");
   assert.equal(botHdr.jumpAddress, null);
   assert.equal(botHdr.canPeek, false);
 
@@ -652,12 +644,11 @@ assert.equal(focusCalls, 1);
     peer: { peerName: "Chat UI Polish", peerAddress: "t2x0", external: false, exited: true },
     live: liveTerms,
   });
-  assert.equal(closedHdr.subtitle, "local↔local · Closed");
-  assert.equal(closedHdr.readOnly, true);
-  assert.equal(closedHdr.readOnlyNote, "Read-only · closed session");
   assert.equal(closedHdr.jumpAddress, null);
   assert.equal(closedHdr.canPeek, false);
-  assert.equal(closedHdr.pairTitle.rightAddress, "t2x0");
+  assert.equal(closedHdr.title, "Chat UI Polish"); // beside its agent, only the other side is named
+  assert.equal(botHdr.title, "Grok Bot");
+  assert.equal(U.threadHeaderMeta({ mode: "local", me: { name: "Lead" }, peer: { peerName: "Reviewer", peerAddress: "t14" } }).title, "Lead ↔ Reviewer");
 
   const livePeerHdr = U.threadHeaderMeta({
     mode: "peers",
@@ -684,9 +675,7 @@ assert.equal(focusCalls, 1);
     jump: { address: "t204", live: true },
   });
   assert.equal(chanHdr.title, "#General");
-  assert.equal(chanHdr.subtitle, "podA · 4 seen · ext→local");
   assert.equal(chanHdr.jumpAddress, "t204");
-  assert.equal(chanHdr.readOnly, true);
 
   // Self-contained SVG icon checks for new icons.
   for (const icon of ["info.svg", "terminal.svg", "chevron-up.svg"]) {
