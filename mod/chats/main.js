@@ -841,11 +841,13 @@ export default class Chats extends View {
       this.queueImageCache(cached.messages, cx);
       const tInfo = this.index?.threads?.[threadId];
       if (tInfo?.lastAt) this.markSeen(threadId, tInfo.lastAt);
+      if (this.kbFocus) this.listFocus.focus();
       cx.notify();
     } else {
       // Paint switched peer tab immediately while disk read runs.
       this.messages = [];
       this.loadedThreadId = threadId;
+      if (this.kbFocus) this.listFocus.focus();
       cx.notify();
     }
 
@@ -911,6 +913,7 @@ export default class Chats extends View {
     this.selectedThreadId = null;
     this.hot = null;
     this.expandedMsgs.clear();
+    if (this.kbFocus && this.onStop() !== `chats-scope-${scope}`) this.listFocus.focus();
     cx.notify();
     this.runAsync(cx, (acx) => this.reloadIndex(acx, false));
   }
@@ -1011,12 +1014,29 @@ export default class Chats extends View {
   }
 
   closeThread(cx) {
+    const returnId = this.openId || this.cursorId;
     this.openId = null;
     this.inspecting = false;
     this.selMsgId = null;
     this.selectedThreadId = null;
     this.hot = null;
     this.expandedMsgs.clear();
+    if (this.kbFocus) {
+      if (!returnId || !this.focusStop(`chats-urow-${returnId}`, cx)) this.listFocus.focus();
+    }
+    cx.notify();
+  }
+
+  backToPeerList(cx) {
+    const returnId = this.selectedThreadId || this.peerCursorId;
+    this.showAll = true;
+    this.selectedThreadId = null;
+    this.inspecting = false;
+    this.selMsgId = null;
+    this.expandedMsgs.clear();
+    if (this.kbFocus) {
+      if (!returnId || !this.focusStop(`chats-row-${returnId}`, cx)) this.listFocus.focus();
+    }
     cx.notify();
   }
 
@@ -1035,6 +1055,10 @@ export default class Chats extends View {
   toggleInspector(cx) {
     if (this.messages.length === 0) return;
     this.inspecting = !this.inspecting;
+    if (this.kbFocus) {
+      const target = this.inspecting ? "chats-prov-close" : "chats-hdr-inspect";
+      if (!this.focusStop(target, cx)) this.listFocus.focus();
+    }
     cx.notify();
   }
 
@@ -1052,6 +1076,9 @@ export default class Chats extends View {
 
   closeInspector(cx) {
     this.inspecting = false;
+    if (this.kbFocus) {
+      if (!this.focusStop("chats-hdr-inspect", cx)) this.listFocus.focus();
+    }
     cx.notify();
   }
 
@@ -1199,12 +1226,7 @@ export default class Chats extends View {
       if (this.inspecting) this.closeInspector(cx);
       else if (computer && this.openId) this.closeThread(cx);
       else if (!computer && !ui.showList && ui.canBackToPeerList) {
-        this.showAll = true;
-        this.selectedThreadId = null;
-        this.inspecting = false;
-        this.selMsgId = null;
-        this.expandedMsgs.clear();
-        cx.notify();
+        this.backToPeerList(cx);
       } else this.leavePanel();
       return done();
     }
@@ -1214,8 +1236,7 @@ export default class Chats extends View {
     }
     const inThread = ui.mode === "remote" || ui.mode === "local" || (ui.mode === "peers" && !ui.showList);
     if (k === "i" && inThread && this.messages.length > 0) {
-      this.inspecting = !this.inspecting;
-      cx.notify();
+      this.toggleInspector(cx);
       return done();
     }
     if (this.inspecting) return;
@@ -2023,12 +2044,7 @@ export default class Chats extends View {
               hasMessages: messages.length > 0,
               onBack: (cx) => {
                 if (canBackToPeerList) {
-                  this.showAll = true;
-                  this.selectedThreadId = null;
-                  this.inspecting = false;
-                  this.selMsgId = null;
-                  this.expandedMsgs.clear();
-                  cx.notify();
+                  this.backToPeerList(cx);
                 } else {
                   this.setScope(SCOPE_COMPUTER, cx);
                 }

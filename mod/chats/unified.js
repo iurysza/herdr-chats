@@ -914,9 +914,10 @@ export function inspector(view, t, font, K, message, thread, live) {
       id: `r-${i}`,
       label: r.label,
       value: r.value,
-      onClick: r.terminal && live.has(r.terminal) ? (_e, cx) => view.jumpTo(r.terminal, cx) : null,
+      ariaLabel: r.terminal && live.has(r.terminal) ? `Jump to ${r.label} ${r.terminal}` : null,
+      act: r.terminal && live.has(r.terminal) ? (cx) => view.jumpTo(r.terminal, cx) : null,
     })),
-    ...(file ? [{ id: "file", label: "raw event", value: file, onClick: () => view.openInFiles(file) }] : []),
+    ...(file ? [{ id: "file", label: "raw event", value: file, ariaLabel: `Open raw event file ${file}`, act: () => view.openInFiles(file) }] : []),
   ];
 
   return v_flex()
@@ -965,21 +966,23 @@ export function inspector(view, t, font, K, message, thread, live) {
             .border_color(K.alpha(t.foreground, "14"))
             .overflow_hidden()
             .children(
-              allRows.map((r, idx) =>
-                h_flex()
-                  .id(`chats-prov-${r.id}`)
+              allRows.map((r, idx) => {
+                const rowId = `chats-prov-${r.id}`;
+                const rowEl = h_flex()
+                  .id(rowId)
                   .w_full()
                   .px(12)
                   .py(8)
                   .gap(10)
                   .items_start()
                   .when(idx > 0, (el) => el.border_t_1().border_color(K.alpha(t.border, "80")))
-                  .when(Boolean(r.onClick), (el) =>
+                  .when(Boolean(r.act), (el) =>
                     el
                       .cursor_pointer()
                       .role("button")
+                      .accessibility_label(r.ariaLabel)
                       .hover((s) => s.bg(K.alpha(t.foreground, "0a")))
-                      .on_click(r.onClick),
+                      .on_click((_e, cx) => r.act(cx)),
                   )
                   .child(
                     div()
@@ -999,14 +1002,15 @@ export function inspector(view, t, font, K, message, thread, live) {
                         .whitespace_normal()
                         .text_size(TEXT.label)
                         .line_height("17px")
-                        .text_color(r.onClick ? t.accent : t.foreground)
+                        .text_color(r.act ? t.accent : t.foreground)
                         .child(String(r.value)),
                     ),
                   )
-                  .when(Boolean(r.onClick), (el) =>
+                  .when(Boolean(r.act), (el) =>
                     el.child(svg(`${K.MOD}/icons/external-link.svg`).size(11).mt(2).flex_none().text_color(t.accent)),
-                  ),
-              ),
+                  );
+                return r.act ? K.stop(view, t, rowId, rowEl, RADIUS.sm, { role: "button", label: r.ariaLabel, act: r.act }) : rowEl;
+              }),
             ),
         )
         .when(Boolean(message.text), (el) =>
