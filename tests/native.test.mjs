@@ -130,18 +130,10 @@ test("both loggers update an existing index the same way", { skip }, (t) => {
   idx.updatedAt = 99999999999999;
   idx.threads["t12@512--t14@614"].lastAt = 88888888888888;
   const sends = [[["send", "t14", "hi"]], [["send", "kid", "hi"]], [["put", "t14", "hc"]], [["send", "t12", "back"], { HC_TERMINAL_ID: "t14" }]];
-  for (const body of [JSON.stringify(idx), "{ not json", "", "[]", "null", '{"agents":{},"threads":"x","updatedAt":"12"}', '{"agents":{"t12@512":null,"t14@614":{"turn":null}}}']) {
+  for (const body of [JSON.stringify(idx), "{ not json", "", "[]", "null", '{"agents":{},"threads":"x","updatedAt":"12"}', '{"agents":[],"threads":[]}', '{"agents":{"t12@512":null,"t14@614":{"turn":null}}}']) {
     fs.writeFileSync(file, body);
     bothMatch(dir, seed, sends);
   }
-
-  // The one deliberate difference: JS keeps an array here and so drops every agent it adds.
-  // The Go writer starts a new object, and so does this one.
-  const store = path.join(dir, "array");
-  fs.mkdirSync(store);
-  fs.writeFileSync(path.join(store, "index.json"), '{"agents":[],"threads":[]}');
-  log(dir, "native", store, ["send", "t14", "hi"]);
-  assert.deepEqual(Object.keys(readIndex(store).agents), ["t12@512", "t14@614"]);
 });
 
 test("both loggers agree on a copy of this Mac's store", { skip: skip || (fs.existsSync(path.join(os.homedir(), ".local/state/herdr-chats/index.json")) ? false : "no store here") }, (t) => {

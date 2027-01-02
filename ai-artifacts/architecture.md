@@ -73,7 +73,7 @@ Concurrent writers serialize `index.json` updates using an atomic `O_CREAT | O_E
 
 - `args`, `terminal`, `bot`, `message`, `index`, `text` and `json` are pure. Only `store` writes files, and only `main` reads the environment and runs `hc`.
 - The lock is the existence of `.index.lock`. Do not swap it for `std.sys.Fs.try_lock_path`, which takes an `flock` on a sentinel file that stays: the other writers would read that file as a held lock.
-- It differs from the JS logger on purpose in four ways. It removes the lock only if it still owns it. It fails instead of replacing an `index.json` that exists but cannot be read. It replaces an `agents` or `threads` that is an array, where JS loses new entries. It sorts accented letters after `z` in thread names, as the Go writer does.
+- It differs from the JS logger on purpose in one way: it sorts accented letters after `z` in thread names, as `nexus` does.
 
 ## Instance isolation
 
