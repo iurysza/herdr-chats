@@ -1,4 +1,4 @@
-// Herdr Chats: fast, read-only viewer for agent conversations, in herdr-t3's right panel.
+// Herdr Chats: fast, read-only viewer for agent conversations, in Nexus's right panel.
 // Two scopes: "This agent" (the focused agent's 1:1 hc threads) and "My Computer" (everything
 // that crossed or stayed inside this Mac: TalkTo channels and DMs, bot threads, live local pairs).
 // Reads ~/.local/state/herdr-chats/ (written by the hc PATH shim and the passive TalkTo logger).
@@ -491,7 +491,7 @@ export default class Chats extends View {
     if (props()?.overlay) closeOverlay(props().overlay);
     run("layout.select", { stack: "panel-body", child: "files" });
     run("layout.show", { id: "panel" });
-    run(`t3-files.open:${absPath}`, {});
+    run(`nexus-files.open:${absPath}`, {});
     if (!props()?.overlay) askPanelFocus("files");
   }
 
@@ -1152,7 +1152,7 @@ export default class Chats extends View {
       return;
     }
     if (this.lastPane) run("pane.focus", { pane: this.lastPane });
-    else run("t3-tabs.panel-leave", {});
+    else run("nexus-tabs.panel-leave", {});
   }
 
   onCommand(c, cx) {

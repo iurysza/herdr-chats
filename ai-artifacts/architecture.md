@@ -26,8 +26,8 @@ flowchart TB
     Main["mod/chats/main.js<br/>watchFolder, fgPid probe, LRU image cache"]
     Model["mod/chats/model.js<br/>Pure JS: parseIndex, parseThread, peersForAgent,<br/>computerSections, parseRemoteThread, provenanceRows"]
     Unified["mod/chats/unified.js<br/>Scope bar, My Computer list, remote transcript, inspector"]
-    Link["mod/chats/link.js<br/>handleLink -> chats.jump + t3-tabs.chats-open"]
-    Focus["mod/chats/panel-focus.js<br/>t3.panelFocus handshake"]
+    Link["mod/chats/link.js<br/>handleLink -> chats.jump + nexus-tabs.chats-open"]
+    Focus["mod/chats/panel-focus.js<br/>nexus.panelFocus handshake"]
   end
 
   HcShim -->|"on exit 0"| Logger
@@ -99,15 +99,15 @@ Terminal addresses (`t12`, `t14`) survive after an agent exits to `zsh` or a new
 - `mod/chats/main.js` watches `~/.local/state/herdr-chats/` via `watchFolder()`, reloading `index.json` or the active thread only when relevant paths change and evicting unrelated threads from a 30-thread LRU cache.
 - Large threads (>1 MiB) fall back to `tail -n 200`, and `windowMessages()` defaults to the latest 80 messages (`DEFAULT_MSG_WINDOW`).
 - Inline image paths and image `hc put` attachments copy or hard-link into Herdr App's `cache/chats` folder (capped at a 64-image LRU) so GPUI renders them safely.
-- `mod/chats/link.js` handles Cmd-click on `herdr-chat://<from>/<to>` URLs and `~/.local/state/herdr-chats/threads/<id>.jsonl` paths by writing `chats.jump` and calling `run("t3-tabs.chats-open", {})`.
-- Herdr Inbox's `t3-inbox` reads `index.json` and `chats.seen` to display unread peer badges on Inbox cards.
+- `mod/chats/link.js` handles Cmd-click on `herdr-chat://<from>/<to>` URLs and `~/.local/state/herdr-chats/threads/<id>.jsonl` paths by writing `chats.jump` and calling `run("nexus-tabs.chats-open", {})`.
+- Herdr Inbox's `nexus-inbox` reads `index.json` and `chats.seen` to display unread peer badges on Inbox cards.
 
 The store also holds two things added for the unified view:
 
 - `events/YYYY-MM-DD.jsonl`: the canonical append-only log, one file per UTC day (`lib/events.mjs`). Every writer appends here: the `hc` shim (`hc:` IDs), the structured logger (`proj:`), the bot bridge (`gb:`) and the TalkTo logger (`tt:`, `tt-held:`, `tt-wake:`, `tt-confirm:`, `tt-rename:`). Each event carries `transport` (`hc`, `grokbot-webhook`, `talkto`, `proj-*`) and `boundary` (`ext->local`, `local->ext`, `local<->local`). `events/.ids` lists the stable IDs already written, so a TalkTo payload delivered twice is logged once. Text is clipped to 4000 characters.
 - `talkto/<serverId>/directory.json`: what has been learned about one TalkTo server (its name, participants, conversations, and which participant IDs are this Mac's own).
 
-`index.json` and `threads/*.jsonl` are projections of the log. A local 1:1 thread keeps its pair ID and its `a` / `b` fields. A remote thread has `type: "dm" | "channel"`, no `a` / `b`, and the ID `tt-<server8>-dm-<conversationId>` or `tt-<server8>-ch-<conversationId>`; its thread file holds `message` lines plus the `wake` and `confirm` receipts that name them. Readers that only know 1:1 threads (Herdr Inbox's `t3-inbox/chats.js`) skip entries without `a` / `b`.
+`index.json` and `threads/*.jsonl` are projections of the log. A local 1:1 thread keeps its pair ID and its `a` / `b` fields. A remote thread has `type: "dm" | "channel"`, no `a` / `b`, and the ID `tt-<server8>-dm-<conversationId>` or `tt-<server8>-ch-<conversationId>`; its thread file holds `message` lines plus the `wake` and `confirm` receipts that name them. Readers that only know 1:1 threads (Herdr Inbox's `nexus-inbox/chats.js`) skip entries without `a` / `b`.
 
 ## TalkTo capture
 

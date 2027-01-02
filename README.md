@@ -121,9 +121,9 @@ ln -sf "$PWD/bin/log-hc" ~/.local/share/herdr-chats/bin/log-hc
 
 ## Herdr Inbox integration
 
-Herdr Chats runs standalone (`mod.open:chats`) or docked in [Herdr Inbox](https://github.com/iurysza/herdr-inbox)'s right panel. When `~/.config/herdr-app/mods/chats/main.js` is installed, Herdr Inbox's `scripts/update.sh` preserves both the `chats` block inside `panel-body` and `"link_handlers": ["chats"]` in `herdr-t3.json`, and ships the `mod:chats` bindings in `keys.json`.
+Herdr Chats runs standalone (`mod.open:chats`) or docked in [Herdr Inbox](https://github.com/iurysza/herdr-inbox)'s right panel. When `~/.config/herdr-app/mods/chats/main.js` is installed, Herdr Inbox's `scripts/update.sh` preserves both the `chats` block inside `panel-body` and `"link_handlers": ["chats"]` in `nexus.json`, and ships the `mod:chats` bindings in `keys.json`.
 
-When docked, Inbox cards show a peer-chat badge (highlighted on unread messages) that focuses the agent and opens its thread through `t3-tabs.chats-open`.
+When docked, Inbox cards show a peer-chat badge (highlighted on unread messages) that focuses the agent and opens its thread through `nexus-tabs.chats-open`.
 
 ## Keyboard shortcuts
 

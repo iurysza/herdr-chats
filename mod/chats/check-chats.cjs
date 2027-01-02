@@ -289,7 +289,7 @@ harness.layoutRoot = layoutWith("chats", true);
 tick(fakeCx); // panel hidden
 assert.equal(focusCalls, 1);
 harness.layoutRoot = layoutWith("chats");
-harness.shared["t3.panelFocus"].at = Date.now() - 2000;
+harness.shared["nexus.panelFocus"].at = Date.now() - 2000;
 tick(fakeCx); // stale request
 assert.equal(focusCalls, 1);
 

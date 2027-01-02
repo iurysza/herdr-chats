@@ -1,10 +1,10 @@
-// The keyboard handed to a panel page. Herdr T3's ⌘2 and ⌃Tab ask for a page's slot by writing `t3.panelFocus`
+// The keyboard handed to a panel page. Nexus's ⌘2 and ⌃Tab ask for a page's slot by writing `nexus.panelFocus`
 // ({ slot, n, at }); the page's mod takes the keyboard once it's in front. This is that layout's shared/panel-focus.js, kept
 // here because a mod can't import outside its folder. A command would be lost on a hidden copy, which hears none, and a render
 // can't be counted on (a hidden copy isn't redrawn when the request is written), so the page watches from init with a timer.
 import { shared, setShared, layout } from "herdr";
 
-const KEY = "t3.panelFocus";
+const KEY = "nexus.panelFocus";
 const PANEL_FOCUS_FRESH = 1500, PANEL_FOCUS_TICK = 100;
 
 const findNode = (node, id) => node?.id === id ? node : (node?.children ?? []).reduce((hit, c) => hit ?? findNode(c, id), null);

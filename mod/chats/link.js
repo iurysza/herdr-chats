@@ -19,6 +19,6 @@ export function handleLink(click) {
     at: now,
   });
 
-  run("t3-tabs.chats-open", {});
+  run("nexus-tabs.chats-open", {});
   return "handled";
 }
