@@ -1058,15 +1058,16 @@ export default class Chats extends View {
       ? remoteRow(openThread, seen)
       : (this.currentLocalRows(snap).find((r) => r.threadId === this.openId) || null);
     const peerLanding = defaultPeerLanding(peers);
-    const showPeerList = !computer && peers.length > 0 && (this.showAll !== null ? this.showAll : peerLanding.showList);
-    const activePeer = computer
-      ? (openRow?.kind === "local" ? openRow.peer : null)
-      : showPeerList
-        ? null
-        : (peers.find((p) => p.threadId === this.selectedThreadId) ||
-          (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
-          (peerLanding.threadId ? peers.find((p) => p.threadId === peerLanding.threadId) : null) ||
-          null);
+    const wantsList = this.showAll !== null ? this.showAll : peerLanding.showList;
+    const pickedPeer = computer || wantsList
+      ? null
+      : (peers.find((p) => p.threadId === this.selectedThreadId) ||
+        (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
+        (peerLanding.threadId ? peers.find((p) => p.threadId === peerLanding.threadId) : null) ||
+        null);
+    // A link can name a thread of an earlier agent in this terminal: with no such peer, show the list.
+    const showPeerList = !computer && peers.length > 0 && !pickedPeer;
+    const activePeer = computer ? (openRow?.kind === "local" ? openRow.peer : null) : pickedPeer;
     const shownThreadId = computer ? (openRow ? this.openId : null) : (activePeer?.threadId ?? null);
     return { live, seen, peers, scope, computer, sections, openThread, openRow, showPeerList, activePeer, shownThreadId };
   }

@@ -52,3 +52,13 @@ test("an index that can't be read for a moment leaves the chats on screen, and a
   await v.reloadIndex(cx);
   assert.deepEqual(threadIds(v), []);
 });
+
+test("a thread that is not among the agent's peers shows the list, not an empty panel", async () => {
+  const v = view();
+  host.read = async () => INDEX;
+  await v.reloadIndex(cx);
+  Object.assign(v, { selectedThreadId: "t1@9--t2@8", showAll: false });
+  const shown = v.shownView({ live: v.liveSnapshot(), seen: v.seenSnapshot() });
+  assert.equal(shown.activePeer, null);
+  assert.equal(shown.showPeerList, true);
+});
