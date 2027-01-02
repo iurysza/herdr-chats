@@ -27,6 +27,7 @@ import {
   window as appWindow,
 } from "herdr";
 import { askPanelFocus, slotInFront, watchPanelFocus } from "./panel-focus.js";
+import { focusStop, onStop, stop, stopsEnd, stopsInit, topUpStops, withFocusRing } from "./focus.js";
 import { uiSurface } from "./ui-surface.js";
 import * as U from "./unified.js";
 import {
@@ -167,7 +168,7 @@ function programBadge(t, font, programKey, programObj, size = 18, radius = RADIU
 }
 
 /** What unified.js needs from this file to draw in the same visual language. */
-const KIT = { MOD, alpha, withMono, keycap, programBadge };
+const KIT = { MOD, alpha, withMono, keycap, programBadge, stop, withFocusRing };
 
 function isSyntheticPutMessage(m, atts) {
   if (!atts.length) return false;
@@ -286,6 +287,9 @@ export default class Chats extends View {
     this.cacheSerial = 0;
     this.listFocus = cx.focus_handle();
     this.scroll = ScrollHandle.new();
+    stopsInit(this, cx, { keyboard: Boolean(p?.overlay) });
+    this.lastPanelFocused = null;
+    this.stopScrollIndex = new Map();
 
     // Unified view. `scope` stays null (automatic) until the person picks one.
     this.scope = null;
@@ -398,6 +402,7 @@ export default class Chats extends View {
     for (const t of this.timers) { try { t?.cancel(); } catch { /* ignore */ } }
     this.timers = [];
     try { this.folderWatch?.cancel(); } catch { /* ignore */ }
+    stopsEnd(this);
     try { this.listFocus?.release(); } catch { /* ignore */ }
     try { this.scroll?.release(); } catch { /* ignore */ }
     try { this.listScroll?.release(); } catch { /* ignore */ }
@@ -1116,6 +1121,7 @@ export default class Chats extends View {
 
   onCommand(c, cx) {
     if (c === "focus") {
+      this.kbFocus = true;
       this.listFocus.focus();
       cx.notify();
     } else if (c === "refresh") {
@@ -1158,6 +1164,13 @@ export default class Chats extends View {
     }
     // Single-letter actions only on a bare key: ⌘A, ⌃⌥P and the like belong to the keymap, not to Chats.
     if (k !== "escape" && chordHeld(e.modifiers)) return;
+    if (k === "tab") {
+      this.kbFocus = true;
+      topUpStops(this, cx);
+      return;
+    }
+    this.kbFocus = true;
+    topUpStops(this, cx);
     const done = () => cx.stop_propagation();
     if (k === "escape") {
       // Esc backs out one level at a time: inspector, open thread, then the panel.
@@ -1173,7 +1186,7 @@ export default class Chats extends View {
       } else this.leavePanel();
       return done();
     }
-    if (k === "s" || k === "m" || k === "tab") {
+    if (k === "s" || k === "m") {
       this.setScope(otherScope(ui.scope), cx);
       return done();
     }
@@ -1225,6 +1238,41 @@ export default class Chats extends View {
     } else if (k === "f" && activePeer && !activePeer.exited && !activePeer.external && activePeer.peerAddress !== "human") {
       run("agent.focus", { terminal: activePeer.peerAddress });
       cx.stop_propagation();
+    }
+  }
+
+  onKeyUp(e, cx) {
+    if (String(e.key || "").toLowerCase() !== "tab") return;
+    this.kbFocus = true;
+    topUpStops(this, cx);
+    const id = onStop(this);
+    if (id) this.syncFocusTarget(id);
+    cx.notify();
+  }
+
+  /** Keep list/message cursors and scroll position aligned with whichever stop Tab landed on. */
+  syncFocusTarget(id) {
+    if (id.startsWith("chats-row-")) {
+      const threadId = id.slice("chats-row-".length);
+      this.peerCursorId = threadId;
+      const child = this.peerRowIndex.get(threadId);
+      if (child !== undefined) this.scroll.scroll_to_item(child);
+    } else if (id.startsWith("chats-urow-")) {
+      const threadId = id.slice("chats-urow-".length);
+      this.cursorId = threadId;
+      const child = this.listRowIndex.get(threadId);
+      if (child !== undefined) this.listScroll.scroll_to_item(child);
+    } else if (id.startsWith("chats-msg-")) {
+      const msgId = id.slice("chats-msg-".length);
+      this.selMsgId = msgId;
+      const child = this.msgRowIndex.get(msgId);
+      if (child !== undefined) this.scroll.scroll_to_item(child);
+    } else {
+      const child = this.stopScrollIndex.get(id);
+      if (child !== undefined) {
+        const handle = this.openId || this.selectedThreadId ? this.scroll : (this.currentScope() === SCOPE_COMPUTER ? this.listScroll : this.scroll);
+        handle.scroll_to_item(child);
+      }
     }
   }
 
@@ -1719,6 +1767,11 @@ export default class Chats extends View {
     const t = theme();
     const font = settings()?.font_family ?? "JetBrains Mono";
     const overlay = Boolean(props()?.overlay);
+    this.stopScrollIndex = new Map();
+    if (this.panelFocused !== this.lastPanelFocused) {
+      this.lastPanelFocused = this.panelFocused;
+      this.kbFocus = true;
+    }
 
     if (!checking()) {
       const changed = this.applyFocusAndJump();
@@ -1855,8 +1908,13 @@ export default class Chats extends View {
       .bg(t.background)
       .key_context("chats")
       .track_focus(this.listFocus)
-      .on_mouse_down("left", () => this.listFocus.focus())
+      .on_mouse_down("left", (_e, cx) => {
+        this.kbFocus = false;
+        this.listFocus.focus();
+        cx.notify();
+      })
       .on_key_down((e, cx) => this.onKey(e, cx, activePeer, ui))
+      .on_key_up((e, cx) => this.onKeyUp(e, cx))
       .when(overlay, (el) =>
         el.child(
           h_flex()
