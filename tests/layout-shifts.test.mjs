@@ -226,3 +226,62 @@ test("loading skeletons match list and thread container geometry", () => {
   assert.equal(ts.props.px, 12);
   assert.ok(findById(ts, "chats-skel-msg-0"));
 });
+
+test("incoming and outgoing message bubbles both use card backgrounds and consistent py(8) padding", () => {
+  assert.equal(U.messageFill(t, K, false, false), t.surface);
+  assert.equal(U.messageFill(t, K, false, true), t.selected);
+  assert.equal(U.messageFill(t, K, true, false), K.alpha(t.accent, "14"));
+  assert.equal(U.messageFill(t, K, true, true), K.alpha(t.accent, "30"));
+
+  const v = new Chats();
+  v.init({}, { focus_handle: () => ({}) });
+
+  // Local stream (main-view.js)
+  v.messages = [
+    { id: "m1", from: "peer1", fromAddress: "t2", fromName: "Peer", text: "Hello there", ts: 1_700_000_000_000 },
+    { id: "m2", from: "me1", fromAddress: "t1", fromName: "Me", text: "Hi back", ts: 1_700_000_010_000 },
+  ];
+  v.selMsgId = null;
+
+  const localTree = v.renderMessages(
+    t,
+    font,
+    { address: "t1", name: "Me" },
+    { threadId: "t1--t2", myId: "me1", peerName: "Peer" },
+  );
+
+  const localIncoming = findById(localTree, "chats-lmsg-0");
+  const localOutgoing = findById(localTree, "chats-lmsg-1");
+  assert.ok(localIncoming && localOutgoing);
+  assert.equal(localIncoming.props.bg, t.surface);
+  assert.equal(localIncoming.props.py, 8);
+  assert.equal(localOutgoing.props.bg, K.alpha(t.accent, "14"));
+  assert.equal(localOutgoing.props.py, 8);
+
+  // Selected incoming local message
+  v.selMsgId = "m1";
+
+  const localSelected = findById(
+    v.renderMessages(t, font, { address: "t1", name: "Me" }, { threadId: "t1--t2", myId: "me1", peerName: "Peer" }),
+    "chats-lmsg-0",
+  );
+
+  assert.equal(localSelected.props.bg, t.selected);
+
+  // Remote stream (unified.js)
+  v.selMsgId = null;
+
+  const remoteMessages = [
+    { id: "r1", outbound: false, from: "a1", fromName: "Alice", text: "Incoming remote", ts: 1_700_000_000_000, wakes: [] },
+    { id: "r2", outbound: true, from: "me", fromName: "Me", text: "Outgoing remote", ts: 1_700_000_010_000, wakes: [] },
+  ];
+
+  const remoteTree = U.remoteStream(v, t, font, K, { id: "dm-1", type: "dm", selfName: "Me" }, remoteMessages, new Map());
+  const remoteIncoming = findById(remoteTree, "chats-rmsg-0");
+  const remoteOutgoing = findById(remoteTree, "chats-rmsg-1");
+  assert.ok(remoteIncoming && remoteOutgoing);
+  assert.equal(remoteIncoming.props.bg, t.surface);
+  assert.equal(remoteIncoming.props.py, 8);
+  assert.equal(remoteOutgoing.props.bg, K.alpha(t.accent, "14"));
+  assert.equal(remoteOutgoing.props.py, 8);
+});

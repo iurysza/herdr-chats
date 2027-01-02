@@ -123,7 +123,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
       .id(`chats-rmsg-${i}`)
       .max_w_full()
       .px(8)
-      .py(outbound ? 8 : 2)
+      .py(8)
       .rounded(RADIUS.lg)
       .bg(cardBg)
       .cursor_pointer()

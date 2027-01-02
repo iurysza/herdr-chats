@@ -10,8 +10,6 @@ import {
 } from "./model.js";
 import { RADIUS, TEXT } from "./ui/tokens.js";
 
-const CLEAR = "#00000000";
-
 /** The topic of a message that carries a `[topic]` prefix, above its body. */
 export function structuredHeaderStrip(t, parsed) {
   if (!parsed?.structured || !parsed.tag) return null;
@@ -29,9 +27,9 @@ export function dayDivider(t, day, topSpace = false) {
     .child(div().text_size(TEXT.label).text_color(t.dim).child(day));
 }
 
-/** A message's fill: outgoing ones are tinted, incoming ones plain; the chosen one is a step stronger. */
+/** A message's fill: outgoing ones are tinted, incoming ones sit on surface; the chosen one is a step stronger. */
 export const messageFill = (t, K, outgoing, selected) =>
-  outgoing ? K.alpha(t.accent, selected ? "30" : "14") : selected ? K.alpha(t.foreground, "12") : CLEAR;
+  outgoing ? K.alpha(t.accent, selected ? "30" : "14") : selected ? t.selected : t.surface;
 
 /** Who and when, over the first message of a run from one sender. */
 export function messageMeta(t, name, ts, urgent = false) {
