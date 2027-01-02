@@ -43,12 +43,16 @@ export function dayDivider(t, day, topSpace = false) {
     .child(div().text_size(TEXT.label).text_color(t.dim).child(day));
 }
 
+/** A message's fill: outgoing ones are tinted, incoming ones plain; the chosen one is a step stronger. */
+export const messageFill = (t, K, outgoing, selected) =>
+  outgoing ? K.alpha(t.accent, selected ? "30" : "14") : selected ? K.alpha(t.foreground, "12") : CLEAR;
+
 /** Who and when, over the first message of a run from one sender. */
 export function messageMeta(t, name, ts, urgent = false) {
   const clock = formatClock(ts);
   return h_flex()
     .max_w_full()
-    .px(2)
+    .px(8)
     .gap(6)
     .items_center()
     .text_size(TEXT.label)
@@ -257,7 +261,7 @@ export function rowBadge(t, font, K, row, size = 28, radius = RADIUS.lg) {
 function wakeReceipt(view, t, w, id, alive) {
   return div()
     .id(id)
-    .px(2)
+    .px(8)
     .truncate()
     .text_size(TEXT.label)
     .text_color(t.dim)
@@ -570,19 +574,16 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     const headerStrip = structuredHeaderStrip(t, parsed);
     const expandKey = `${thread?.id || "remote"}:${m.id || i}:${i}`;
     if (mv.clip.truncated) expandKeys.set(m.id, expandKey);
-    const cardBg = outbound ? K.alpha(t.accent, "14") : t.surface;
-    const cardBorder = selected ? K.alpha(t.accent, "88") : CLEAR;
+    const cardBg = messageFill(t, K, outbound, selected);
     const metaRow = sameAsPrev ? null : messageMeta(t, name, m.ts, Boolean(m.isUrgent));
 
     const card = v_flex()
       .id(`chats-rmsg-${i}`)
       .max_w_full()
-      .px(12)
-      .py(8)
+      .px(8)
+      .py(outbound ? 8 : 2)
       .rounded(RADIUS.lg)
       .bg(cardBg)
-      .border_1()
-      .border_color(cardBorder)
       .cursor_pointer()
       .on_click((_e, cx) => view.selectMessage(m.id, cx))
       .when(Boolean(headerStrip), (el) => el.child(headerStrip))
@@ -618,7 +619,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
         .w_full()
         .when(!sameAsPrev && i > 0 && !dayBreak, (el) => el.mt(14))
         .when(sameAsPrev, (el) => el.mt(4))
-        .when(!isChannel && rightSide, (el) => el.pl(28).justify_end())
+        .when(!isChannel && rightSide, (el) => el.pl(36).pr(8).justify_end())
         .when(!isChannel && !rightSide, (el) => el.pr(28).justify_start())
         .when(isChannel, (el) => el.justify_start())
         .child(col),
@@ -634,7 +635,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     .flex_1()
     .min_h(0)
     .w_full()
-    .px(12)
+    .px(4)
     .py(10)
     .overflow_y_scrollbar()
     .track_scroll(view.scroll)

@@ -1430,8 +1430,7 @@ export default class Chats extends View {
           ? (me.name || peer.myStoredName || storedSender?.name || m.fromName)
           : (peer.peerName || storedSender?.name || m.fromName);
       const selected = Boolean(this.selMsgId) && m.id === this.selMsgId;
-      const bubbleBg = rightSide ? alpha(t.accent, "14") : t.surface;
-      const bubbleBorder = selected ? alpha(t.accent, "88") : "#00000000";
+      const bubbleBg = U.messageFill(t, KIT, rightSide, selected);
 
       const atts = Array.isArray(m.attachments) ? m.attachments : [];
       const showText = Boolean(m.text) && !isSyntheticPutMessage(m, atts);
@@ -1449,13 +1448,11 @@ export default class Chats extends View {
       const bubble = v_flex()
         .id(`chats-lmsg-${i}`)
         .max_w_full()
-        .when(isMediaOnly, (el) => el.p(4))
-        .when(isFilesOnly, (el) => el.p(5))
-        .when(!isMediaOnly && !isFilesOnly, (el) => el.px(12).py(8))
+        .when(isMediaOnly, (el) => el.px(8).py(4))
+        .when(isFilesOnly, (el) => el.px(8).py(4))
+        .when(!isMediaOnly && !isFilesOnly, (el) => el.px(8).py(rightSide ? 8 : 2))
         .rounded(RADIUS.lg)
         .bg(bubbleBg)
-        .border_1()
-        .border_color(bubbleBorder)
         .cursor_pointer()
         .on_click((_e, cx) => this.selectMessage(m.id, cx))
         .when(Boolean(headerStrip), (el) => el.child(headerStrip))
@@ -1489,7 +1486,7 @@ export default class Chats extends View {
           .w_full()
           .when(!sameAsPrev && i > 0 && !dayBreak, (el) => el.mt(14))
           .when(sameAsPrev, (el) => el.mt(4))
-          .when(rightSide, (el) => el.pl(28).justify_end())
+          .when(rightSide, (el) => el.pl(36).pr(8).justify_end())
           .when(!rightSide, (el) => el.pr(28).justify_start())
           .child(bubbleCol),
       );
@@ -1504,7 +1501,7 @@ export default class Chats extends View {
       .flex_1()
       .min_h(0)
       .w_full()
-      .px(12)
+      .px(4)
       .py(10)
       .overflow_y_scrollbar()
       .track_scroll(this.scroll)
