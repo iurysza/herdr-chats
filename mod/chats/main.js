@@ -1046,6 +1046,7 @@ export default class Chats extends View {
     this.selMsgId = next;
     const child = this.msgRowIndex.get(next);
     if (child !== undefined) this.scroll.scroll_to_item(child);
+    this.focusStop?.(`chats-msg-${next}`, cx);
     cx.notify();
   }
 
@@ -1455,7 +1456,7 @@ export default class Chats extends View {
     const topMargin = first && compact ? 0 : 6;
 
     if (att.isImage) {
-      return v_flex()
+      const card = v_flex()
         .id(attId)
         .when(topMargin > 0, (el) => el.mt(topMargin))
         .w(260)
@@ -1467,7 +1468,7 @@ export default class Chats extends View {
         .border_color(hot ? alpha(t.foreground, "28") : t.border)
         .cursor_pointer()
         .role("button")
-        .accessibility_label(`Open image ${att.name || ""}`)
+        .accessibility_label(`Open image ${att.name || ""}`.trim())
         .on_hover((on, cx) => this.setHot(attId, on, cx))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => {
@@ -1526,9 +1527,10 @@ export default class Chats extends View {
                 ),
             ),
         );
+      return stop(this, t, attId, card, RADIUS.md, { act: () => this.openInFiles(att.path) });
     }
 
-    return h_flex()
+    const fileCard = h_flex()
       .id(attId)
       .when(topMargin > 0, (el) => el.mt(topMargin))
       .min_w(180)
@@ -1543,7 +1545,7 @@ export default class Chats extends View {
       .hover((s) => s.bg(t.hover))
       .cursor_pointer()
       .role("button")
-      .accessibility_label(`Open file ${att.name || ""}`)
+      .accessibility_label(`Open file ${att.name || ""}`.trim())
       .on_hover((on, cx) => this.setHot(attId, on, cx))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => {
@@ -1577,6 +1579,7 @@ export default class Chats extends View {
           .text_color(hot ? t.foreground : t.dim)
           .opacity(hot ? 0.95 : 0.45),
       );
+    return stop(this, t, attId, fileCard, RADIUS.md, { act: () => this.openInFiles(att.path) });
   }
 
   renderMessages(t, font, me, peer, live) {
@@ -1586,20 +1589,31 @@ export default class Chats extends View {
     const expandKeys = new Map();
 
     if (hiddenCount > 0) {
+      const loadMore = (cx) => {
+        const willClear = hiddenCount <= DEFAULT_MSG_WINDOW;
+        this.msgWindow += DEFAULT_MSG_WINDOW;
+        if (willClear && this.kbFocus) this.listFocus.focus();
+        cx.notify();
+      };
+      this.stopScrollIndex.set("chats-load-earlier", items.length);
       items.push(
         h_flex()
           .w_full()
           .py(4)
           .justify_center()
           .child(
-            button(t, "chats-load-earlier", {
-              variant: "outline",
-              text: `Show ${Math.min(hiddenCount, DEFAULT_MSG_WINDOW)} earlier (${hiddenCount} hidden)`,
-              act: (cx) => {
-                this.msgWindow += DEFAULT_MSG_WINDOW;
-                cx.notify();
-              },
-            }),
+            stop(
+              this,
+              t,
+              "chats-load-earlier",
+              button(t, "chats-load-earlier", {
+                variant: "outline",
+                text: `Show ${Math.min(hiddenCount, DEFAULT_MSG_WINDOW)} earlier (${hiddenCount} hidden)`,
+                act: loadMore,
+              }),
+              RADIUS.lg,
+              { act: loadMore },
+            ),
           ),
       );
     }
@@ -1709,7 +1723,20 @@ export default class Chats extends View {
             )
         : null;
 
-      const bubble = v_flex()
+      const msgItemIdx = items.length;
+      const msgStopId = `chats-msg-${m.id ?? i}`;
+      const msgSummary = cleanPreviewMemo(bodyText).text.slice(0, 80);
+      const msgLabel = [
+        `Message from ${senderName}`,
+        clockText || null,
+        msgSummary || (atts.length ? `${atts.length} ${atts.length === 1 ? "attachment" : "attachments"}` : null),
+      ].filter(Boolean).join(" · ");
+      if (mv && mv.clip.truncated) {
+        this.stopScrollIndex.set(`chats-expand-${expandKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`, msgItemIdx);
+      }
+      atts.forEach((_att, j) => this.stopScrollIndex.set(`chat-att-${i}-${j}`, msgItemIdx));
+
+      const bubbleEl = v_flex()
         .id(`chats-lmsg-${i}`)
         .max_w_full()
         .when(isMediaOnly, (el) => el.p(4))
@@ -1736,6 +1763,16 @@ export default class Chats extends View {
             .map((att, j) => this.renderAttachment(t, font, att, `${i}-${j}`, { compact: !showText, first: j === 0 }))
             .filter(Boolean),
         );
+      const bubble = stop(this, t, msgStopId, bubbleEl, RADIUS.lg, {
+        role: "button",
+        label: msgLabel,
+        selected,
+        act: (cx) => {
+          this.selMsgId = m.id;
+          if (mv && mv.clip.truncated) this.toggleExpandMessage(expandKey, cx);
+          else cx.notify();
+        },
+      });
 
       const bubbleCol = v_flex()
         .min_w(0)

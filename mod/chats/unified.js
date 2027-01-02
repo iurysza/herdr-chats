@@ -199,11 +199,23 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
           .mt(2)
           .items_center()
           .child(
-            chip(t, toggleId, expanded ? "Collapse" : `Show full message · ${moreHint}`, (cx) => view.toggleExpandMessage(expandKey, cx), {
-              color: expanded ? undefined : t.accent,
-              mono: false,
-              icon: `${K.MOD}/icons/${expanded ? "chevron-up" : "chevron-down"}.svg`,
-            }).accessibility_label(expanded ? "Collapse message" : `Show full message (${moreHint})`),
+            K.stop(
+              view,
+              t,
+              toggleId,
+              chip(t, toggleId, expanded ? "Collapse" : `Show full message · ${moreHint}`, (cx) => view.toggleExpandMessage(expandKey, cx), {
+                color: expanded ? undefined : t.accent,
+                mono: false,
+                icon: `${K.MOD}/icons/${expanded ? "chevron-up" : "chevron-down"}.svg`,
+              }).accessibility_label(expanded ? "Collapse message" : `Show full message (${moreHint})`),
+              RADIUS.sm,
+              {
+                act: (cx) => {
+                  view.toggleExpandMessage(expandKey, cx);
+                  view.focusStop?.(toggleId, cx);
+                },
+              },
+            ),
           ),
       ),
     );
@@ -266,11 +278,12 @@ function wakeReceiptChip(view, t, font, K, w, id, alive) {
         .accessibility_label(`Jump to ${w.address}`)
         .tooltip(`Jump to ${w.address} (⌘↵)`)
     : badge(t, id, w.label, { size: "md", mono: true, icon });
-  return mark
+  const out = mark
     .when(Boolean(w.at), (el) =>
       el.child(K.withMono(font, div().flex_none().text_size(TEXT.micro).text_color(t.dim).child(formatClock(w.at)))),
     )
     .when(!alive, (el) => el.child(div().text_size(TEXT.micro).text_color(t.dim).child("closed")));
+  return alive ? K.stop(view, t, id, out, RADIUS.sm, { act: (cx) => view.jumpTo(w.address, cx) }) : out;
 }
 
 /**
@@ -547,7 +560,11 @@ export function computerEmpty(t, K, filter) {
 
 /** A 24px header button. Its press still reaches the root, which takes the keyboard. */
 function headerIconBtn(view, t, K, { id, icon, label, active = false, text = null, onClick, tooltip = label }) {
-  return button(t, id, {
+  const act = (cx) => {
+    view.hot = null;
+    onClick(cx);
+  };
+  const el = button(t, id, {
     icon: `${K.MOD}/icons/${icon}.svg`,
     text: text ?? undefined,
     label,
@@ -558,10 +575,8 @@ function headerIconBtn(view, t, K, { id, icon, label, active = false, text = nul
     .cursor_pointer()
     .tooltip(tooltip)
     .on_hover((on, cx) => view.setHot(id, on, cx))
-    .on_click((_e, cx) => {
-      view.hot = null;
-      onClick(cx);
-    });
+    .on_click((_e, cx) => act(cx));
+  return K.stop(view, t, id, el, RADIUS.lg, { act });
 }
 
 /**
@@ -687,20 +702,31 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
   const expandKeys = new Map();
 
   if (hiddenCount > 0) {
+    const loadMore = (cx) => {
+      const willClear = hiddenCount <= DEFAULT_MSG_WINDOW;
+      view.msgWindow += DEFAULT_MSG_WINDOW;
+      if (willClear && view.kbFocus) view.listFocus?.focus();
+      cx.notify();
+    };
+    view.stopScrollIndex?.set("chats-remote-earlier", items.length);
     items.push(
       h_flex()
         .w_full()
         .py(4)
         .justify_center()
         .child(
-          button(t, "chats-remote-earlier", {
-            variant: "outline",
-            text: `Show ${Math.min(hiddenCount, DEFAULT_MSG_WINDOW)} earlier (${hiddenCount} hidden)`,
-            act: (cx) => {
-              view.msgWindow += DEFAULT_MSG_WINDOW;
-              cx.notify();
-            },
-          }),
+          K.stop(
+            view,
+            t,
+            "chats-remote-earlier",
+            button(t, "chats-remote-earlier", {
+              variant: "outline",
+              text: `Show ${Math.min(hiddenCount, DEFAULT_MSG_WINDOW)} earlier (${hiddenCount} hidden)`,
+              act: loadMore,
+            }),
+            RADIUS.lg,
+            { act: loadMore },
+          ),
         ),
     );
   }
@@ -758,7 +784,17 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
           .child(K.withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(formatClock(m.ts))))
       : null;
 
-    const card = v_flex()
+    const msgItemIdx = items.length;
+    const msgStopId = `chats-msg-${m.id ?? i}`;
+    const clockText = formatClock(m.ts);
+    const msgSummary = cleanPreviewMemo(bodyText).text.slice(0, 80);
+    const msgLabel = [`Message from ${name}`, clockText || null, msgSummary || null].filter(Boolean).join(" · ");
+    if (mv.clip.truncated) {
+      view.stopScrollIndex?.set(`chats-expand-${expandKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`, msgItemIdx);
+    }
+    m.wakes.forEach((_w, j) => view.stopScrollIndex?.set(`chats-wake-${i}-${j}`, msgItemIdx));
+
+    const cardEl = v_flex()
       .id(`chats-rmsg-${i}`)
       .max_w_full()
       .px(16)
@@ -781,6 +817,16 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
       .when(Boolean(m.partial), (el) =>
         el.child(div().mt(6).text_size(TEXT.label).text_color(t.dim).child("First line only · held summary")),
       );
+    const card = K.stop(view, t, msgStopId, cardEl, RADIUS.lg, {
+      role: "button",
+      label: msgLabel,
+      selected,
+      act: (cx) => {
+        view.selMsgId = m.id;
+        if (mv.clip.truncated) view.toggleExpandMessage(expandKey, cx);
+        else cx.notify();
+      },
+    });
 
     const hasReceipts = m.wakes.length > 0 || m.confirms.length > 0 || Boolean(via);
     const receiptsCol = hasReceipts
