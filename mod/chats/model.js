@@ -747,13 +747,6 @@ export function formatDay(ts, now = Date.now()) {
   return formatDayFast(ts, dayBounds(now));
 }
 
-export function formatBytes(n) {
-  if (!Number.isFinite(n) || n < 0) return "";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export function harnessGlyph(programKey) {
   const k = String(programKey || "").toLowerCase();
   if (k === "grokbot") return { text: "G", tone: "ansi6" };
@@ -976,12 +969,6 @@ export function threadElements({ threads = {}, ids = [], openId = null, here = [
   return { elements, outside, openOutside };
 }
 
-export function wakeLabel(wake) {
-  const where = wake?.address || addressOfParticipant(wake?.by) || "a terminal";
-  const name = wake?.name && wake.name !== where ? ` · ${wake.name}` : "";
-  return `woke ${where}${name}`;
-}
-
 /**
  * Parse a remote thread file: messages oldest first, each with the wake and confirm receipts that
  * name it. A message first logged as a one-line summary is replaced by its full text when that arrives.
@@ -1021,7 +1008,7 @@ export function parseRemoteEntries(entries) {
     const target = byId.get(r.receipt?.of);
     if (!target) continue;
     if (r.kind === "wake") {
-      const base = {
+      const wake = {
         id: r.id,
         at: Number(r.observedAt) || Number(r.ts) || 0,
         by: r.receipt?.by || null,
@@ -1029,7 +1016,6 @@ export function parseRemoteEntries(entries) {
         name: r.receipt?.byName || r.local?.name || null,
         result: r.receipt?.result || null,
       };
-      const wake = { ...base, label: wakeLabel(base) };
       if (!target.wakes.some((w) => w.id === wake.id)) target.wakes.push(wake);
     } else {
       target.confirms.push({ id: r.id, at: Number(r.ts) || 0, by: r.receipt?.by || null, name: r.receipt?.byName || r.fromName || null });

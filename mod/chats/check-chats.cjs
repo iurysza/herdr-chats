@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, defaultScope, otherScope, remoteRow, localRows, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, threadHeaderMeta });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, defaultScope, otherScope, remoteRow, localRows, groupByActor, computerSections, flattenSections, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, threadHeaderMeta });`,
 );
 fn(exportsObj);
 
@@ -30,7 +30,6 @@ const {
   peersForAgent,
   chatSummaryForAgent,
   parseChatLink,
-  formatBytes,
   harnessGlyph,
   chordHeld,
 } = exportsObj;
@@ -152,7 +151,6 @@ assert.deepEqual(parseChatLink({ kind: "file", path: "/Users/me/.local/state/her
 assert.equal(parseChatLink({ kind: "url", url: "https://example.com" }), null);
 
 // 5. helpers, inline images, dayBounds, windowing
-assert.equal(formatBytes(2048), "2 KB");
 assert.equal(harnessGlyph("pi").text, "π");
 assert.deepEqual(harnessGlyph("grokbot"), { text: "G", tone: "ansi6" });
 assert.deepEqual(harnessGlyph("grokbot:hal"), { text: "HA", tone: "ansi6" });
@@ -395,14 +393,13 @@ assert.equal(focusCalls, 1);
   assert.equal(msgs[0].text, "first line in full @Local-One.");
   assert.equal(msgs[0].partial, undefined);
   assert.equal(msgs[0].wakes.length, 1);
-  assert.equal(msgs[0].wakes[0].label, "woke t10 · Alpha");
+  assert.equal(msgs[0].wakes[0].name, "Alpha");
   assert.equal(msgs[0].confirms[0].name, "Local-One");
   assert.equal(msgs[1].outbound, true);
   assert.deepEqual(msgs[1].via, { address: "t11", name: "Beta" });
   assert.equal(U.threadJumpAddress(idx.threads["tt-5f0c1a2b-dm-c2"], msgs), "t11");
   assert.equal(U.threadJumpAddress(idx.threads["tt-5f0c1a2b-ch-c1"], []), "t10");
   assert.deepEqual(U.parseRemoteThread(""), []);
-  assert.equal(U.wakeLabel({ address: "t10", name: "t10" }), "woke t10");
 
   // Mentions: only lines holding one are split; trailing punctuation stays glued; self is marked.
   const blocks = U.mentionBlocks("plain line\nhey @Local-One, see @Quill.\nlast", ["Local-One"]);
@@ -673,7 +670,7 @@ assert.equal(focusCalls, 1);
   assert.equal(chanHdr.jumpAddress, "t204");
 
   // Self-contained SVG icon checks for new icons.
-  for (const icon of ["info.svg", "terminal.svg", "chevron-up.svg"]) {
+  for (const icon of ["info.svg", "terminal.svg"]) {
     assert.equal(fs.existsSync(path.join(__dirname, "icons", icon)), true);
   }
 }

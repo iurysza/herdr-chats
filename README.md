@@ -47,7 +47,7 @@ The panel has a scope switch at the top (`s` toggles it).
 | **This terminal** | The focused agent's 1:1 `hc` threads. The default when the focused agent has peers. |
 | **My Computer** | Everything that crossed or stayed inside this Mac: TalkTo channels, remote actors (TalkTo direct chats and bot threads, grouped by actor) and live local pairs. The default when no agent is focused or it has no peers. |
 
-In My Computer each row carries a trace line: the boundary the last message crossed (`ext→local`, `local→ext`, `local↔local`) and `⚡ <terminal>` when the conversation woke a local terminal. The filter row narrows the list to `All`, `External`, `Local` or `Woke me`. Remote threads are read-only: the transcript shows `⚡ woke <terminal>` under each message that was delivered to a local session, and `via <terminal>` under each message a local session sent. `i` shows the raw provenance of the selected message.
+A list row shows the name, the time and the last message. Remote threads are read-only. `Woke <name>` under a message names the terminal it was delivered to; press it to go there while that terminal is live. `i` opens the details of the selected message: its transport, IDs, terminals and log file.
 
 ## TalkTo messages
 
@@ -131,15 +131,15 @@ When docked, Inbox cards show a peer-chat badge (highlighted on unread messages)
 | --- | --- |
 | `s`, `m` or `Tab` | Switch scope between This terminal and My Computer |
 | `p` | Peek the active peer agent in a floating terminal overlay (`terminal.peek`) |
-| `f` | In a 1:1 thread, focus the peer agent terminal (`agent.focus`). In the My Computer list, move to the next filter (`shift-f` for the previous) |
+| `f` | In a 1:1 thread, focus the peer agent terminal (`agent.focus`) |
 | `a` | This terminal: toggle the All peers overview when more than one peer exists |
 | `up` / `down`, `k` / `j` | My Computer: move through the list, or through the messages of a remote thread |
 | `enter` | My Computer: open the selected conversation |
 | `w`, `o`, `c` | This agent: fold or unfold Workers, Other projects or Closed |
-| `l` | My Computer: open or close the LOCAL section |
-| `i` | Show or hide the provenance of the selected message |
+| `l` | My Computer: open or close the Local section |
+| `i` | Show or hide the details of the selected message |
 | `cmd-enter` | Focus the local terminal behind the selection: the one a remote conversation woke or spoke through |
-| `Esc` | Back out one level: provenance, open conversation, then return focus to the agent terminal (or close the overlay window) |
+| `Esc` | Back out one level: details, open conversation, then return focus to the agent terminal (or close the overlay window) |
 | `ctrl-tab`, `ctrl-shift-tab` | Cycle right-panel tabs while focused inside Herdr Inbox |
 | `cmd-w` | Close the Chats right-panel tab |
 

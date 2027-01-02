@@ -21,7 +21,7 @@ import {
   threadHeaderMeta,
   windowMessages,
 } from "./model.js";
-import { badge, blank, chip, count, sectionHead, sectionLabel as groupLabel, segmented } from "./ui/parts.js";
+import { blank, count, sectionHead, sectionLabel as groupLabel, segmented } from "./ui/parts.js";
 import { GROUP_GAP, button } from "./ui/button.js";
 import { RADIUS, ROW, TEXT } from "./ui/tokens.js";
 
