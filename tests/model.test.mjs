@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
-import { parseChatLink } from "../mod/chats/model.js";
+import { harnessGlyph, parseChatLink } from "../mod/chats/model.js";
 
 const MODEL = path.resolve(import.meta.dirname, "../mod/chats/model.js");
 
@@ -24,4 +24,9 @@ test("Today and Yesterday hold on the days the clocks change", () => {
 test("a chat link with a broken escape is not ours, and does not throw", () => {
   assert.equal(parseChatLink({ kind: "url", url: "herdr-chat://t1%/t2" }), null);
   assert.equal(parseChatLink({ kind: "url", url: "herdr-chat://vps%2Ft3/t2" }).from, "vps/t3");
+});
+
+test("only Pi gets Pi's mark", () => {
+  assert.equal(harnessGlyph("pi").text, "π");
+  assert.equal(harnessGlyph("copilot").text, "T");
 });

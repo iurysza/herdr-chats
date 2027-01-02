@@ -771,7 +771,7 @@ export function harnessGlyph(programKey) {
   }
   if (k === "proj") return { text: "P", tone: "accent" };
   if (k === "clockwork") return { text: "Cw", tone: "ansi3" };
-  if (k.includes("pi")) return { text: "π", tone: "ansi5" };
+  if (k === "pi") return { text: "π", tone: "ansi5" };
   if (k.includes("claude")) return { text: "C", tone: "blocked" };
   if (k.includes("codex")) return { text: "X", tone: "ansi2" };
   if (k.includes("agy") || k.includes("antigravity") || k.includes("gemini")) return { text: "A", tone: "accent" };
