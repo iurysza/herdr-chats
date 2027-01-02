@@ -56,7 +56,6 @@ import {
   liveFingerprint,
   localRows,
   messageView,
-  nextFilter,
   nextLargeThreadEntry,
   nextThreadEntry,
   utf8ByteLength,
@@ -268,7 +267,6 @@ export default class Chats extends View {
 
     // Unified view. `scope` stays null (automatic) until the person picks one.
     this.scope = null;
-    this.filter = "all";
     this.localOpen = false;
     this.cursorId = null; // row under the keyboard cursor in the My Computer list
     this.openId = null; // thread open from the My Computer list
@@ -479,8 +477,8 @@ export default class Chats extends View {
     const { live, key: liveKey } = snap?.live ?? this.liveSnapshot();
     const { seen, key: seenKey } = snap?.seen ?? this.seenSnapshot();
     const minute = Math.floor(Date.now() / 60_000);
-    return this.memoize("sections", `${this.indexGen}|${this.filter}|${this.lastAgent}|${liveKey}|${seenKey}|${minute}`, () =>
-      computerSections(this.index, live, seen, { filter: this.filter, focusAddress: this.lastAgent }));
+    return this.memoize("sections", `${this.indexGen}|${this.lastAgent}|${liveKey}|${seenKey}|${minute}`, () =>
+      computerSections(this.index, live, seen, { focusAddress: this.lastAgent }));
   }
 
   openInFiles(absPath) {
@@ -881,12 +879,6 @@ export default class Chats extends View {
     this.runAsync(cx, (acx) => this.reloadIndex(acx, false));
   }
 
-  setFilter(filter, cx) {
-    this.scope = SCOPE_COMPUTER;
-    this.filter = filter;
-    cx.notify();
-  }
-
   toggleLocal(cx) {
     this.localOpen = !this.localOpen;
     cx.notify();
@@ -1159,7 +1151,6 @@ export default class Chats extends View {
     if (ui.mode === "list") {
       if (step) this.moveCursor(step, cx);
       else if (k === "enter" || k === "space") this.openThread(this.cursorId, cx);
-      else if (k === "f") this.setFilter(nextFilter(this.filter, e.modifiers?.shift ? -1 : 1), cx);
       else if (k === "l") this.toggleLocal(cx);
       else return;
       return done();
@@ -1868,8 +1859,7 @@ export default class Chats extends View {
       .when(mode === "list", (el) => {
         const any = sections.channels.length + sections.remote.length + sections.local.length > 0;
         return el
-          .child(U.filterBar(this, t, KIT, sections))
-          .child(any ? U.computerList(this, t, font, KIT, sections, this.localOpen) : U.computerEmpty(t, KIT, this.filter));
+          .child(any ? U.computerList(this, t, font, KIT, sections, this.localOpen) : U.computerEmpty(t, KIT));
       })
       // My Computer: remote TalkTo thread (unified single header).
       .when(remoteOpen, (el) =>

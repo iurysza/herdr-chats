@@ -791,12 +791,6 @@ export const SCOPES = [
   { id: SCOPE_TERMINAL, label: "This agent" },
   { id: SCOPE_COMPUTER, label: "My Computer" },
 ];
-export const FILTERS = [
-  { id: "all", label: "All" },
-  { id: "external", label: "External" },
-  { id: "local", label: "Local" },
-  { id: "woke", label: "Woke me" },
-];
 /** Bot threads whose bridge terminal is gone stay listed this long, and at most this many per bot. */
 const BOT_RECENT_MS = 14 * 86_400_000;
 const BOT_STALE_KEEP = 3;
@@ -808,11 +802,6 @@ export function defaultScope(hasFocusedAgent, peerCount) {
 
 export function otherScope(scope) {
   return scope === SCOPE_COMPUTER ? SCOPE_TERMINAL : SCOPE_COMPUTER;
-}
-
-export function nextFilter(filter, delta = 1) {
-  const at = Math.max(0, FILTERS.findIndex((f) => f.id === filter));
-  return FILTERS[(at + delta + FILTERS.length) % FILTERS.length].id;
 }
 
 /** "ext->local" -> "ext→local", "local<->local" -> "local↔local". */
@@ -921,17 +910,6 @@ export function localRows(index, liveMap = new Map(), seenMap = {}, { focusAddre
   return rows;
 }
 
-const FILTER_TESTS = {
-  all: () => true,
-  external: (r) => r.external,
-  local: (r) => !r.external,
-  woke: (r) => Boolean(r.wake),
-};
-
-export function rowMatchesFilter(row, filter) {
-  return (FILTER_TESTS[filter] || FILTER_TESTS.all)(row);
-}
-
 /** Remote DMs and bot threads grouped by the remote actor, discovered by name, newest first. */
 export function groupByActor(rows) {
   const groups = new Map();
@@ -954,10 +932,9 @@ export function groupByActor(rows) {
 }
 
 /**
- * The "My Computer" list: CHANNELS, REMOTE (DMs and bot threads grouped by actor) and LOCAL,
- * after the filter. `counts` are per filter, before filtering, for the filter bar.
+ * The "My Computer" list: channels, remote (DMs and bot threads grouped by actor) and local pairs.
  */
-export function computerSections(index, liveMap = new Map(), seenMap = {}, { filter = "all", focusAddress = null, now = Date.now() } = {}) {
+export function computerSections(index, liveMap = new Map(), seenMap = {}, { focusAddress = null, now = Date.now() } = {}) {
   const remote = (index?.remoteThreads || []).map((t) => remoteRow(t, seenMap));
   // A bot gets a new thread for every bridge session: keep the live ones and only the newest few dead ones.
   const staleSeen = new Map();
@@ -968,18 +945,12 @@ export function computerSections(index, liveMap = new Map(), seenMap = {}, { fil
     staleSeen.set(key, n);
     return n <= BOT_STALE_KEEP;
   });
-  const all = [...remote, ...local];
-  const counts = {};
-  for (const f of FILTERS) counts[f.id] = all.filter((r) => rowMatchesFilter(r, f.id)).length;
-  const keep = (r) => rowMatchesFilter(r, filter);
-  const localPairs = local.filter((r) => !r.external && keep(r));
+  const localPairs = local.filter((r) => !r.external);
   // Always sort newest-first by lastAt so recent chats never sink below older live pairs.
   localPairs.sort((x, y) => y.lastAt - x.lastAt);
   return {
-    filter,
-    counts,
-    channels: remote.filter((r) => r.kind === "channel" && keep(r)),
-    remote: groupByActor([...remote.filter((r) => r.kind === "dm"), ...local.filter((r) => r.external)].filter(keep)),
+    channels: remote.filter((r) => r.kind === "channel"),
+    remote: groupByActor([...remote.filter((r) => r.kind === "dm"), ...local.filter((r) => r.external)]),
     local: localPairs,
   };
 }
@@ -990,7 +961,7 @@ export function flattenSections(sections, localOpen = false) {
   return [
     ...sections.channels,
     ...sections.remote.flatMap((g) => g.rows),
-    ...(localOpen || sections.filter === "local" ? sections.local : []),
+    ...(localOpen ? sections.local : []),
   ];
 }
 

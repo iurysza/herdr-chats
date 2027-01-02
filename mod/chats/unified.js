@@ -6,7 +6,6 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
   DEFAULT_MSG_WINDOW,
-  FILTERS,
   SCOPES,
   annotateMessageBursts,
   boundaryLabel,
@@ -296,37 +295,6 @@ export function scopeBar(view, t, scope) {
     );
 }
 
-/** Inline filter chips with counts shown when non-zero. */
-export function filterBar(view, t, K, sections) {
-  return h_flex()
-    .id("chats-filter-bar")
-    .flex_none()
-    .w_full()
-    .px(12)
-    .py(8)
-    .gap(6)
-    .items_center()
-    .overflow_x_hidden()
-    .bg(t.background)
-    .border_b_1()
-    .border_color(K.alpha(t.border, "80"))
-    .children(
-      FILTERS.map((f) => {
-        const active = f.id === sections.filter;
-        const n = sections.counts[f.id] || 0;
-        // A chip keeps its press to itself, so it takes the keyboard for the list as a press anywhere else in Chats does.
-        const pick = (cx) => {
-          view.listFocus.focus();
-          view.setFilter(f.id, cx);
-        };
-        return chip(t, `chats-filter-${f.id}`, f.label, pick, { color: active ? t.accent : n ? undefined : t.dim, mono: false })
-          .accessibility_label(`Filter ${f.label}`)
-          .when(active, (el) => el.font_medium())
-          .when(n > 0, (el) => el.child(count(t, n).when(active, (c) => c.text_color(t.accent))));
-      }),
-    );
-}
-
 export function sectionLabel(t, K, id, label, countText = null, { first = false, onClick = null, open = null } = {}) {
   return sectionHead(t, `chats-section-${id}`, label, {
     px: 8,
@@ -447,7 +415,6 @@ export function computerList(view, t, font, K, sections, localOpen) {
       group.rows.forEach((row, i) => push(row, i > 0));
     }
   }
-  const showLocal = localOpen || sections.filter === "local";
   if (sections.local.length) {
     const livePairCount = sections.local.filter((r) => r.me?.live && !r.peer?.exited).length;
     const localCountText = livePairCount === sections.local.length
@@ -458,12 +425,12 @@ export function computerList(view, t, font, K, sections, localOpen) {
     items.push(
       sectionLabel(t, K, "local", "LOCAL PAIRS", localCountText, {
         first: !hadSection,
-        onClick: sections.filter === "local" ? null : (cx) => view.toggleLocal(cx),
-        open: sections.filter === "local" ? null : showLocal,
+        onClick: (cx) => view.toggleLocal(cx),
+        open: localOpen,
       }),
     );
     hadSection = true;
-    if (showLocal) for (const row of sections.local) push(row);
+    if (localOpen) for (const row of sections.local) push(row);
   }
   view.listRowIndex = rowIndex;
 
@@ -481,15 +448,8 @@ export function computerList(view, t, font, K, sections, localOpen) {
     .children(items);
 }
 
-export function computerEmpty(t, K, filter) {
-  const filtered = filter && filter !== "all";
-  return blank(t, "chats-list-empty", {
-    icon: `${K.MOD}/icons/message-square.svg`,
-    title: filtered ? "Nothing matches this filter" : "No conversations yet",
-    hint: filtered
-      ? "Press f to cycle filters, or switch back to All."
-      : "TalkTo messages, bot reports, and live agent chats through hc send will appear here.",
-  }).flex_1().min_h(0);
+export function computerEmpty(t, K) {
+  return blank(t, "chats-list-empty", { icon: `${K.MOD}/icons/message-square.svg`, title: "No chats yet" }).flex_1().min_h(0);
 }
 
 /** A 24px header button. Its press still reaches the root, which takes the keyboard. */

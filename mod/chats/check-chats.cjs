@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, FILTERS, defaultScope, otherScope, nextFilter, boundaryLabel, remoteRow, localRows, rowMatchesFilter, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, programDisplayLabel, transportChipLabel, threadHeaderMeta });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, defaultScope, otherScope, boundaryLabel, remoteRow, localRows, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, programDisplayLabel, transportChipLabel, threadHeaderMeta });`,
 );
 fn(exportsObj);
 
@@ -354,15 +354,11 @@ assert.equal(focusCalls, 1);
   assert.deepEqual(peersForAgent(idx, "t10", live, {}).map((p) => p.threadId).sort(), ["relaybot--t10@100", "t10@100--t11@110"]);
   assert.ok(peersForAgent(idx, "t11", live, {}).every((p) => !p.threadId.startsWith("tt-")));
 
-  // Scope and filter cycling.
+  // Scope.
   assert.equal(U.defaultScope(true, 2), U.SCOPE_TERMINAL);
   assert.equal(U.defaultScope(true, 0), U.SCOPE_COMPUTER);
   assert.equal(U.defaultScope(false, 3), U.SCOPE_COMPUTER);
   assert.equal(U.otherScope(U.SCOPE_COMPUTER), U.SCOPE_TERMINAL);
-  assert.deepEqual(U.FILTERS.map((f) => f.label), ["All", "External", "Local", "Woke me"]);
-  assert.equal(U.nextFilter("all"), "external");
-  assert.equal(U.nextFilter("woke"), "all");
-  assert.equal(U.nextFilter("all", -1), "woke");
   assert.equal(U.boundaryLabel("ext->local"), "ext→local");
   assert.equal(U.boundaryLabel("local<->local"), "local↔local");
 
@@ -378,15 +374,10 @@ assert.equal(focusCalls, 1);
   assert.equal(all.remote[1].rows[0].boundary, "ext->local");
   assert.deepEqual(all.local.map((r) => r.threadId), ["t10@100--t11@110"]); // both sides of the other pair exited
   assert.equal(all.local[0].title, "Alpha ↔ Beta");
-  assert.deepEqual(all.counts, { all: 4, external: 3, local: 1, woke: 1 });
   assert.equal(U.computerSections(idx, live, {}, { now, focusAddress: "t11" }).local[0].title, "Beta ↔ Alpha");
   assert.deepEqual(U.flattenSections(all, false).map((r) => r.kind), ["channel", "dm", "local"].slice(0, 2).concat(["local"]));
   assert.equal(U.flattenSections(all, false).length, 3); // LOCAL closed: only the bot thread counted as remote
   assert.equal(U.flattenSections(all, true).length, 4);
-  const woke = U.computerSections(idx, live, {}, { now, filter: "woke" });
-  assert.equal(U.flattenSections(woke, true).length, 1);
-  const onlyLocal = U.computerSections(idx, live, {}, { now, filter: "local" });
-  assert.equal(U.flattenSections(onlyLocal, false).length, 1); // the Local filter opens LOCAL
   assert.equal(U.computerSections(idx, live, { "tt-5f0c1a2b-ch-c1": now }, { now }).channels[0].unread, false);
   assert.equal(all.channels[0].unread, true);
 
@@ -917,8 +908,8 @@ assert.equal(focusCalls, 1);
   const print = (over) => U.liveFingerprint(new Map([["w1", { ...live.get("w1"), ...over }]]));
   for (const over of [{ parent: "x" }, { project: "x" }, { role: "lead" }]) assert.notEqual(print(over), print({}));
 
-  // My Computer keeps its own sections and filters.
-  const comp = U.computerSections(indexFor("lead", ["w1", "lead2"]), live, {}, { filter: "local", focusAddress: "lead" });
+  // My Computer keeps its own sections.
+  const comp = U.computerSections(indexFor("lead", ["w1", "lead2"]), live, {}, { focusAddress: "lead" });
   assert.deepEqual(comp.local.map((r) => r.peer.peerAddress), ["w1", "lead2"]);
 }
 
