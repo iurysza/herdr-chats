@@ -20,8 +20,11 @@ const withQuickJs = args.includes("--quickjs");
 const storeDir = process.env.HERDR_CHATS_DIR || path.join(os.homedir(), ".local/state/herdr-chats");
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "chats-bench-"));
-const beforeSrc = execFileSync("git", ["-C", ROOT, "show", `${baseRef}:mod/chats/model.js`], { encoding: "utf8" });
-const afterSrc = fs.readFileSync(path.join(ROOT, "mod/chats/model.js"), "utf8");
+const beforeSrc = (() => {
+  try { return execFileSync("git", ["-C", ROOT, "show", `${baseRef}:mod/nexus-chats/model.js`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); }
+  catch { return execFileSync("git", ["-C", ROOT, "show", `${baseRef}:mod/chats/model.js`], { encoding: "utf8" }); }
+})();
+const afterSrc = fs.readFileSync(path.join(ROOT, "mod/nexus-chats/model.js"), "utf8");
 
 // ---- data -------------------------------------------------------------------------------------
 function syntheticIndex() {

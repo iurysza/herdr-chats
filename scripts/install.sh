@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install herdr-chats mod (real copy so Herdr loads local SVGs) and hc shim symlink.
+# Install nexus-chats mod (real copy so Herdr loads local SVGs) and hc shim symlink.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 APP_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
@@ -14,13 +14,13 @@ for f in log-hc.mjs log-chat.mjs log-grokbot.mjs log-talkto.mjs; do
 done
 # The native logger, when scripts/build-blood.sh has built it. Without it the shim runs log-hc.mjs.
 if [ -x "$ROOT/bin/log-hc" ]; then ln -sf "$ROOT/bin/log-hc" "$SHIM_DIR/log-hc"; else rm -f "$SHIM_DIR/log-hc"; fi
-# A linked mod is managed elsewhere (agents2): rsync would follow the link and overwrite that checkout.
-if [ -L "$APP_HOME/mods/chats" ]; then
-  echo "Left $APP_HOME/mods/chats alone: it links to $(readlink "$APP_HOME/mods/chats")"
+# A linked mod is managed elsewhere (agent-workspace): rsync would follow the link and overwrite that checkout.
+if [ -L "$APP_HOME/mods/nexus-chats" ]; then
+  echo "Left $APP_HOME/mods/nexus-chats alone: it links to $(readlink "$APP_HOME/mods/nexus-chats")"
 else
-  mkdir -p "$APP_HOME/mods/chats"
-  rsync -a --delete --exclude gpui-kit.d.ts --exclude jsconfig.json "$ROOT/mod/chats/" "$APP_HOME/mods/chats/"
+  mkdir -p "$APP_HOME/mods/nexus-chats"
+  rsync -a --delete --exclude gpui-kit.d.ts --exclude jsconfig.json "$ROOT/mod/nexus-chats/" "$APP_HOME/mods/nexus-chats/"
 fi
 
-herdr-app check "$APP_HOME/mods/chats"
-echo "Installed herdr-chats mod and hc shim."
+herdr-app check "$APP_HOME/mods/nexus-chats"
+echo "Installed nexus-chats mod and hc shim."

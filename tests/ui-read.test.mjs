@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { parseIndex, threadElements } from "../mod/chats/model.js";
+import { parseIndex, threadElements } from "../mod/nexus-chats/model.js";
 
 const host = globalThis.__host = { shared: {}, focused: { terminal: "t1" }, terminals: [], agents: [], spaces: [{ id: "sp1", active: true }], files: new Map() };
 const reads = ["focused", "terminals", "agents", "spaces"].map((n) => `export const ${n} = () => globalThis.__host.${n};`).join("\n");
@@ -17,8 +17,8 @@ registerHooks({
   resolve: (s, c, next) => (fake[s] ? { url: `host:${s}`, shortCircuit: true } : next(s, c)),
   load: (u, c, next) => (u.startsWith("host:") ? { format: "module", source: fake[u.slice(5)], shortCircuit: true } : next(u, c)),
 });
-const { default: Chats } = await import("../mod/chats/main.js");
-const { uiSurface } = await import("../mod/chats/ui-surface.js");
+const { default: Chats } = await import("../mod/nexus-chats/main.js");
+const { uiSurface } = await import("../mod/nexus-chats/ui-surface.js");
 
 const SECRET = "BODY-do-not-show";
 const pair = (id, b, lastAt) => ({ id, a: "t1", b, aAddress: "t1", bAddress: b, lastAt, count: 2, lastPreview: SECRET, lastText: SECRET });
@@ -84,7 +84,7 @@ test("a side that has gone is marked, and an unknown thread is not named", () =>
 
 test("a snap through the command is answered in the caller's folder and nowhere else", async () => {
   const v = view({ selectedThreadId: "two", showAll: false, loadedThreadId: "two" }), dir = "/private/tmp/herdr-ctl-501/s-1";
-  uiSurface({ mod: "chats", read: () => v.uiRead() })("ui:" + encodeURIComponent(JSON.stringify({ v: 1, op: "snap", dir })), {});
+  uiSurface({ mod: "nexus-chats", read: () => v.uiRead() })("ui:" + encodeURIComponent(JSON.stringify({ v: 1, op: "snap", dir })), {});
   await new Promise((r) => setImmediate(r));
   assert.deepEqual([...host.files.keys()].map((p) => p.slice(0, p.lastIndexOf("/"))), [dir]);
   const said = JSON.parse([...host.files.values()][0]);

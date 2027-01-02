@@ -1,10 +1,10 @@
 ---
-description: Defines the canonical domain language for Herdr Chats's shim, instance-scoped participants and thread store.
+description: Defines the canonical domain language for Nexus Chats's shim, instance-scoped participants and thread store.
 ---
 
-# Herdr Chats context
+# Nexus Chats context
 
-Herdr Chats separates terminal panes from the coding agent instances running inside them so recycled panes never leak old conversations into new agents. These terms carry one consistent meaning across [architecture.md](./architecture.md), `lib/store.mjs` and `mod/chats/model.js`.
+Nexus Chats separates terminal panes from the coding agent instances running inside them so recycled panes never leak old conversations into new agents. These terms carry one consistent meaning across [architecture.md](./architecture.md), `lib/store.mjs` and `mod/nexus-chats/model.js`.
 
 ## Model
 

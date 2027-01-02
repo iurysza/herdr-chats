@@ -148,7 +148,7 @@ assert.deepEqual(harnessGlyph("grokbot:hal"), { text: "HA", tone: "ansi6" });
 assert.deepEqual(harnessGlyph("grokbot:seek-deep"), { text: "SD", tone: "ansi6" });
 assert.deepEqual(harnessGlyph("proj"), { text: "P", tone: "accent" });
 assert.deepEqual(harnessGlyph("clockwork"), { text: "Cw", tone: "ansi3" });
-assert.equal(botIconFor("grokbot"), "mods/chats/icons/grokbot.png");
+assert.equal(botIconFor("grokbot"), "mods/nexus-chats/icons/grokbot.png");
 assert.equal(botIconFor("grokbot:hal"), null);
 assert.equal(botIconFor("pi"), null);
 assert.equal(botIconFor(null), null);
@@ -207,7 +207,7 @@ assert.equal(imgs[1].path, "/tmp/diff.webp");
 
 // Inline image extraction must ignore relative paths and URLs, and accept sentence-ending periods.
 assert.deepEqual(
-  extractInlineImages("Edit mod/chats/icons/grokbot.png and shots/report-light.png and verify-1/2.png", "/Users/me"),
+  extractInlineImages("Edit mod/nexus-chats/icons/grokbot.png and shots/report-light.png and verify-1/2.png", "/Users/me"),
   [],
 );
 assert.deepEqual(

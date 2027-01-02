@@ -20,7 +20,7 @@ registerHooks({
   resolve: (s, c, next) => (fake[s] ? { url: `viewer-host:${s}`, shortCircuit: true } : next(s, c)),
   load: (u, c, next) => (u.startsWith("viewer-host:") ? { format: "module", source: fake[u.slice(12)], shortCircuit: true } : next(u, c)),
 });
-const { default: Chats } = await import("../mod/chats/main.js");
+const { default: Chats } = await import("../mod/nexus-chats/main.js");
 
 const pair = (b, lastAt) => ({ id: `t1--${b}`, a: "t1", b, aAddress: "t1", bAddress: b, lastAt, count: 1 });
 const INDEX = JSON.stringify({ version: 1, threads: { "t1--t2": pair("t2", 10), "t1--t3": pair("t3", 20) } });

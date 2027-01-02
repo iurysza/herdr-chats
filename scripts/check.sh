@@ -3,7 +3,7 @@
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/scripts/ui-files.sh"
-mod="$repo/mod/chats"
+mod="$repo/mod/nexus-chats"
 fail=0
 
 # Build first, so the shim and parity tests cover the native logger.
@@ -27,12 +27,12 @@ fi
 
 sha=$(cat "$mod/ui/SOURCE")
 if ! inbox=$(find_inbox "$repo"); then
-  echo "skip ui/ drift check (herdr-inbox checkout not found; set HERDR_INBOX)"
+  echo "skip ui/ drift check (nexus-ui checkout not found; set NEXUS_UI or HERDR_INBOX)"
 elif ! git -C "$inbox" cat-file -e "$sha^{commit}" 2>/dev/null; then
   echo "FAIL ui/SOURCE $sha is not a commit in $inbox (fetch it)"; fail=1
 else
   for f in $UI_FILES; do
-    git -C "$inbox" show "$sha:shared/$f" | cmp -s - "$mod/ui/$f" || { echo "FAIL ui/$f differs from herdr-inbox $sha: edit it there, then scripts/vendor-ui.sh"; fail=1; }
+    git -C "$inbox" show "$sha:shared/$f" | cmp -s - "$mod/ui/$f" || { echo "FAIL ui/$f differs from nexus-ui $sha: edit it there, then scripts/vendor-ui.sh"; fail=1; }
   done
 fi
 

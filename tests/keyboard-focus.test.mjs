@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { parseIndex } from "../mod/chats/model.js";
+import { parseIndex } from "../mod/nexus-chats/model.js";
 
 let currentFocus = null;
 const host = (globalThis.__kbHost = {
@@ -117,8 +117,8 @@ registerHooks({
   load: (u, c, next) => (u.startsWith("kb:") ? { format: "module", source: fake[u.slice(3)], shortCircuit: true } : next(u, c)),
 });
 
-const { default: Chats } = await import("../mod/chats/main.js");
-const { beginStops, focusStop, onStop, reclaimStops, stop, stopsEnd, stopsInit, topUpStops } = await import("../mod/chats/focus.js");
+const { default: Chats } = await import("../mod/nexus-chats/main.js");
+const { beginStops, focusStop, onStop, reclaimStops, stop, stopsEnd, stopsInit, topUpStops } = await import("../mod/nexus-chats/focus.js");
 
 function makeCx() {
   let notified = 0;
@@ -156,7 +156,7 @@ const hasAccentRing = (node) =>
 function buildView(opts = {}) {
   currentFocus = null;
   host.shared = {};
-  host.props = opts.overlay ? { overlay: "chats" } : {};
+  host.props = opts.overlay ? { overlay: "nexus-chats" } : {};
   host.runs = [];
   host.closedOverlay = null;
   host.focused = { terminal: "t1", pane: "p1" };
@@ -275,7 +275,7 @@ test("Overlay close button, scope tabs, section toggles, and list rows are Tab-f
   tree = v.render(cx);
   assert.equal(hasAccentRing(findById(tree, "chats-overlay-close")), true);
   findById(tree, "chats-overlay-close").handlers.on_key_down({ key: "enter", modifiers: {} }, cx);
-  assert.equal(host.closedOverlay, "chats");
+  assert.equal(host.closedOverlay, "nexus-chats");
 
   // Scope bar tabs + Left/Right keyboard switch
   const termTab = findById(tree, "chats-scope-terminal");

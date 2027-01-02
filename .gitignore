@@ -1,8 +1,8 @@
 .DS_Store
 node_modules/
-mod/chats/gpui-kit.d.ts
-mod/chats/ui/gpui-kit.d.ts
-mod/chats/jsconfig.json
+mod/nexus-chats/gpui-kit.d.ts
+mod/nexus-chats/ui/gpui-kit.d.ts
+mod/nexus-chats/jsconfig.json
 # Built by scripts/build-blood.sh
 bin/log-hc
 blood/.blood/

@@ -1,4 +1,4 @@
-// Regression tests for layout-shift invariants in mod/chats/main.js and mod/chats/unified.js.
+// Regression tests for layout-shift invariants in mod/nexus-chats/main.js and mod/nexus-chats/unified.js.
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
@@ -104,14 +104,14 @@ registerHooks({
   load: (u, c, next) => (u.startsWith("ls-host:") ? { format: "module", source: fake[u.slice(8)], shortCircuit: true } : next(u, c)),
 });
 
-const U = await import("../mod/chats/unified.js");
-const { default: Chats } = await import("../mod/chats/main.js");
+const U = await import("../mod/nexus-chats/unified.js");
+const { default: Chats } = await import("../mod/nexus-chats/main.js");
 const { theme } = await import("herdr");
 
 const t = theme();
 const font = "JetBrains Mono";
 const K = {
-  MOD: "mods/chats",
+  MOD: "mods/nexus-chats",
   alpha: (hex, a) => `${hex}${a}`,
   withMono: (f, el) => el.font_family(f),
   programBadge: () => ({ kind: "badge", props: {}, _children: [] }),

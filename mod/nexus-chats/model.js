@@ -117,7 +117,7 @@ export function isExternalBot(storedAgent) {
   return Boolean(prog && (prog === "grokbot" || prog.startsWith("grokbot:")));
 }
 
-export function botIconFor(programKey, modDir = "mods/chats") {
+export function botIconFor(programKey, modDir = "mods/nexus-chats") {
   if (typeof programKey !== "string") return null;
   if (programKey.trim().toLowerCase() === "grokbot") return `${modDir}/icons/grokbot.png`;
   return null;

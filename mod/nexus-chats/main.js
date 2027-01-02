@@ -76,7 +76,7 @@ import { blank } from "./ui/parts.js";
 import { button } from "./ui/button.js";
 import { RADIUS, ROW, TEXT } from "./ui/tokens.js";
 
-const MOD = "mods/chats";
+const MOD = "mods/nexus-chats";
 const STORE_REL = ".local/state/herdr-chats";
 const IMAGE_CACHE = "cache/chats";
 const MAX_CACHED_THREADS = 30;
@@ -294,7 +294,7 @@ export default class Chats extends View {
       this.asyncCx = acx;
       await this.reloadIndex(acx, true);
     });
-    const ui = uiSurface({ mod: "chats", read: () => this.uiRead() });
+    const ui = uiSurface({ mod: "nexus-chats", read: () => this.uiRead() });
     cx.spawn(async (acx) => {
       this.asyncCx = acx;
       while (!this.closed) {

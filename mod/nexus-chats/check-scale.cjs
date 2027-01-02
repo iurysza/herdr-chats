@@ -1,5 +1,5 @@
 // Every text size and corner Chats draws is a named step of ui/tokens.js, never a number of its own.
-// Reads the sources, as a size off the scale draws without an error. ui/ is checked in herdr-inbox.
+// Reads the sources, as a size off the scale draws without an error. ui/ is checked in nexus-ui.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");

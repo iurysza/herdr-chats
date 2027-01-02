@@ -1,10 +1,10 @@
 ---
-description: Source-backed runtime architecture of Herdr Chats: hc PATH shim, foreground logger, locked JSONL store, instance isolation and GPUI mod.
+description: Source-backed runtime architecture of Nexus Chats: hc PATH shim, foreground logger, locked JSONL store, instance isolation and GPUI mod.
 ---
 
-# Herdr Chats architecture
+# Nexus Chats architecture
 
-Herdr Chats splits event capture (`bin/hc`, `blood/`, `bin/log-hc.mjs`, `lib/store.mjs`) from GPUI rendering (`mod/chats/`). Both sides share no runtime process and communicate only through `~/.local/state/herdr-chats/`. See [CONTEXT.md](./CONTEXT.md) for canonical terms.
+Nexus Chats splits event capture (`bin/hc`, `blood/`, `bin/log-hc.mjs`, `lib/store.mjs`) from GPUI rendering (`mod/nexus-chats/`). Both sides share no runtime process and communicate only through `~/.local/state/herdr-chats/`. See [CONTEXT.md](./CONTEXT.md) for canonical terms.
 
 ## Component boundaries
 
@@ -23,11 +23,11 @@ flowchart TB
   Disk["~/.local/state/herdr-chats/<br/>index.json + threads/*.jsonl"]
 
   subgraph Viewer["Herdr App GPUI mod"]
-    Main["mod/chats/main.js<br/>watchFolder, fgPid probe, LRU image cache"]
-    Model["mod/chats/model.js<br/>Pure JS: parseIndex, parseThread, peersForAgent,<br/>computerSections, parseRemoteThread, provenanceRows"]
-    Unified["mod/chats/unified.js<br/>Scope bar, My Computer list, remote transcript, inspector"]
-    Link["mod/chats/link.js<br/>handleLink -> chats.jump + nexus-tabs.chats-open"]
-    Focus["mod/chats/panel-focus.js<br/>nexus.panelFocus handshake"]
+    Main["mod/nexus-chats/main.js<br/>watchFolder, fgPid probe, LRU image cache"]
+    Model["mod/nexus-chats/model.js<br/>Pure JS: parseIndex, parseThread, peersForAgent,<br/>computerSections, parseRemoteThread, provenanceRows"]
+    Unified["mod/nexus-chats/unified.js<br/>Scope bar, My Computer list, remote transcript, inspector"]
+    Link["mod/nexus-chats/link.js<br/>handleLink -> chats.jump + nexus-tabs.chats-open"]
+    Focus["mod/nexus-chats/panel-focus.js<br/>nexus.panelFocus handshake"]
   end
 
   HcShim -->|"on exit 0"| Logger
@@ -46,7 +46,7 @@ flowchart TB
   Link --> Model
 ```
 
-`mod/chats/model.js` imports no `herdr` or `gpui-kit` APIs so `mod/chats/check-chats.cjs` executes it directly in Node.
+`mod/nexus-chats/model.js` imports no `herdr` or `gpui-kit` APIs so `mod/nexus-chats/check-chats.cjs` executes it directly in Node.
 
 ## Transparent hc shim
 
@@ -80,7 +80,7 @@ Concurrent writers serialize `index.json` updates using an atomic `O_CREAT | O_E
 Terminal addresses (`t12`, `t14`) survive after an agent exits to `zsh` or a new agent starts in the same pane. To prevent stale chats from bleeding into fresh sessions:
 
 1. The logger extracts the live foreground agent PID (ignoring the parent shell PID) and builds `<address>@<fgPid>`.
-2. `mod/chats/main.js` probes live foreground PIDs via `hc get --json` (cached 4 seconds per address) and passes them into `peersForAgent()`.
+2. `mod/nexus-chats/main.js` probes live foreground PIDs via `hc get --json` (cached 4 seconds per address) and passes them into `peersForAgent()`.
 3. `participantMatchesLive()` rejects a stored participant if the live terminal is a plain shell, has a different foreground PID, runs a different normalized harness, carries a different session ID or has a lower turn counter.
 4. When a peer exits, the surviving agent keeps the thread visible with the peer's frozen stored name and harness, marked `exited: true`. Focusing the exited shell shows zero active peers.
 
@@ -94,24 +94,24 @@ Terminal addresses (`t12`, `t14`) survive after an agent exits to `zsh` or a new
 
 `peerSections()` leaves empty sections out. An agent with no project and no workers keeps a single Active section. `liveFingerprint()` must include every field `peerRelation()` reads, or cached peers go stale.
 
-## GPUI viewer and Herdr Inbox integration
+## GPUI viewer and Nexus UI integration
 
-- `mod/chats/main.js` watches `~/.local/state/herdr-chats/` via `watchFolder()`, reloading `index.json` or the active thread only when relevant paths change and evicting unrelated threads from a 30-thread LRU cache.
+- `mod/nexus-chats/main.js` watches `~/.local/state/herdr-chats/` via `watchFolder()`, reloading `index.json` or the active thread only when relevant paths change and evicting unrelated threads from a 30-thread LRU cache.
 - Large threads (>1 MiB) fall back to `tail -n 200`, and `windowMessages()` defaults to the latest 80 messages (`DEFAULT_MSG_WINDOW`).
 - Inline image paths and image `hc put` attachments copy or hard-link into Herdr App's `cache/chats` folder (capped at a 64-image LRU) so GPUI renders them safely.
-- `mod/chats/link.js` handles Cmd-click on `herdr-chat://<from>/<to>` URLs and `~/.local/state/herdr-chats/threads/<id>.jsonl` paths by writing `chats.jump` and calling `run("nexus-tabs.chats-open", {})`.
-- Herdr Inbox's `nexus-inbox` reads `index.json` and `chats.seen` to display unread peer badges on Inbox cards.
+- `mod/nexus-chats/link.js` handles Cmd-click on `herdr-chat://<from>/<to>` URLs and `~/.local/state/herdr-chats/threads/<id>.jsonl` paths by writing `chats.jump` and calling `run("nexus-tabs.chats-open", {})`.
+- Nexus UI's `nexus-inbox` reads `index.json` and `chats.seen` to display unread peer badges on Inbox cards.
 
 The store also holds two things added for the unified view:
 
 - `events/YYYY-MM-DD.jsonl`: the canonical append-only log, one file per UTC day (`lib/events.mjs`). Every writer appends here: the `hc` shim (`hc:` IDs), the structured logger (`proj:`), the bot bridge (`gb:`) and the TalkTo logger (`tt:`, `tt-held:`, `tt-wake:`, `tt-confirm:`, `tt-rename:`). Each event carries `transport` (`hc`, `grokbot-webhook`, `talkto`, `proj-*`) and `boundary` (`ext->local`, `local->ext`, `local<->local`). `events/.ids` lists the stable IDs already written, so a TalkTo payload delivered twice is logged once. Text is clipped to 4000 characters.
 - `talkto/<serverId>/directory.json`: what has been learned about one TalkTo server (its name, participants, conversations, and which participant IDs are this Mac's own).
 
-`index.json` and `threads/*.jsonl` are projections of the log. A local 1:1 thread keeps its pair ID and its `a` / `b` fields. A remote thread has `type: "dm" | "channel"`, no `a` / `b`, and the ID `tt-<server8>-dm-<conversationId>` or `tt-<server8>-ch-<conversationId>`; its thread file holds `message` lines plus the `wake` and `confirm` receipts that name them. Readers that only know 1:1 threads (Herdr Inbox's `nexus-inbox/chats.js`) skip entries without `a` / `b`.
+`index.json` and `threads/*.jsonl` are projections of the log. A local 1:1 thread keeps its pair ID and its `a` / `b` fields. A remote thread has `type: "dm" | "channel"`, no `a` / `b`, and the ID `tt-<server8>-dm-<conversationId>` or `tt-<server8>-ch-<conversationId>`; its thread file holds `message` lines plus the `wake` and `confirm` receipts that name them. Readers that only know 1:1 threads (Nexus UI's `nexus-inbox/chats.js`) skip entries without `a` / `b`.
 
 ## TalkTo capture
 
-Herdr Chats never talks to TalkTo. `bin/log-talkto.mjs` reads one JSON payload on stdin from a harness hook and hands it to `lib/talkto.mjs`:
+Nexus Chats never talks to TalkTo. `bin/log-talkto.mjs` reads one JSON payload on stdin from a harness hook and hands it to `lib/talkto.mjs`:
 
 - `{ event: "notice", text, local }`: the text the TalkTo plugin submitted to a session. `parseNotice` reads it in the plugin's own format (`pi/core/notice.ts`): numbered headings, the `messageId … · conversationId …` line, held channel summaries and rename lines. A heading only counts when its number follows the previous one and the ID line comes right after it, so a message body cannot forge another message. Each message becomes a `message` event and, when `local` names a terminal, a `wake` receipt.
 - `{ event: "tool_result", toolName, input, outputText, local }`: a TalkTo tool's answer. `send_message` is logged as `local->ext` through the calling terminal, `read_messages` backfills history without wakes, `confirm_message` becomes a `confirm` receipt, and every answer feeds the directory.
@@ -124,12 +124,12 @@ A participant counts as local once something proves it: it was the recipient of 
 - A notice names a sender but not its participant ID. Until a tool result teaches the directory that ID, the event stores the name only.
 - If the native logger is missing and neither `bun` nor `node` is on `PATH`, the shim still succeeds and silently skips logging.
 - If `hc get --json` fails or times out, the logger falls back to raw terminal addresses so messages are still recorded.
-- `scripts/install.sh` copies `mod/chats/` with `rsync` (excluding `gpui-kit.d.ts` and `jsconfig.json`) so local SVGs always resolve even on Herdr App builds that do not load SVGs through symlinks.
+- `scripts/install.sh` copies `mod/nexus-chats/` with `rsync` (excluding `gpui-kit.d.ts` and `jsconfig.json`) so local SVGs always resolve even on Herdr App builds that do not load SVGs through symlinks.
 
 ## Verification loop
 
 ```sh
 node --test tests/*.test.mjs
-node mod/chats/check-chats.cjs
-herdr-app check ~/.config/herdr-app/mods/chats
+node mod/nexus-chats/check-chats.cjs
+herdr-app check ~/.config/herdr-app/mods/nexus-chats
 ```

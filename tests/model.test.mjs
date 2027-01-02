@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
-import { harnessGlyph, parseChatLink } from "../mod/chats/model.js";
+import { harnessGlyph, parseChatLink } from "../mod/nexus-chats/model.js";
 
-const MODEL = path.resolve(import.meta.dirname, "../mod/chats/model.js");
+const MODEL = path.resolve(import.meta.dirname, "../mod/nexus-chats/model.js");
 
 test("Today and Yesterday hold on the days the clocks change", () => {
   // Its own process: a time zone can't be changed reliably in one that has used dates.

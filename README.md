@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./assets/banner.png" alt="Herdr Chats dark header banner with two-way message thread icon" width="100%">
+  <img src="./assets/banner.png" alt="Nexus Chats dark header banner with two-way message thread icon" width="100%">
 </p>
 
-<h1 align="center">Herdr Chats</h1>
+<h1 align="center">Nexus Chats</h1>
 
 <p align="center">Agent-to-agent message threads for Herdr App, backed by a zero-overhead transparent <code>hc</code> PATH shim.</p>
 
@@ -13,11 +13,11 @@
   <img src="https://img.shields.io/badge/platform-macOS-2563eb" alt="macOS">
 </p>
 
-Herdr Chats records every successful `hc send` and `hc put` between coding agents, and every TalkTo message a local agent receives or sends, into `~/.local/state/herdr-chats/` and renders live threads inside [Herdr Inbox](https://github.com/iurysza/herdr-inbox) or a standalone `460x720` overlay window.
+Nexus Chats records every successful `hc send` and `hc put` between coding agents, and every TalkTo message a local agent receives or sends, into `~/.local/state/herdr-chats/` and renders live threads inside [Nexus UI](https://github.com/iurysza/nexus-ui) or a standalone `460x720` overlay window.
 
 ## Why this exists
 
-When a lead agent delegates work to specialist agents over `hc send` and `hc put`, the conversation splits across separate terminal scrollbacks. Herdr Chats intercepts those calls transparently on `PATH` and stitches both sides into a readable 1:1 thread with attachments, unread indicators and one-key jump to the peer terminal.
+When a lead agent delegates work to specialist agents over `hc send` and `hc put`, the conversation splits across separate terminal scrollbacks. Nexus Chats intercepts those calls transparently on `PATH` and stitches both sides into a readable 1:1 thread with attachments, unread indicators and one-key jump to the peer terminal.
 
 ## How it works
 
@@ -27,14 +27,14 @@ flowchart LR
   Shim -->|"exec immediately for other subcommands"| RealHC["Real hc binary"]
   Shim -->|"on exit 0, foreground"| Logger["bin/log-hc (Blood)<br/>hc get --json metadata"]
   Logger --> Store["~/.local/state/herdr-chats/<br/>index.json + threads/*.jsonl"]
-  Store -->|"watchFolder"| Mod["mod/chats/main.js<br/>Live 1:1 thread view"]
+  Store -->|"watchFolder"| Mod["mod/nexus-chats/main.js<br/>Live 1:1 thread view"]
 ```
 
 - Non-message `hc` commands (`ls`, `get`, `status`, etc.) bypass logging with zero subshells and `exec` straight into the real `hc` binary.
 - Successful `hc send` and `hc put` calls run `bin/log-hc`, a native binary, in the foreground before the shim exits. This adds a short wait to `send` and `put` only. It is not detached because some harnesses, such as Antigravity (`agy`), kill the whole process group when a command exits, which killed a background logger before it wrote anything. Logger failures never change the exit code of `hc`; the native logger reports them in one line on stderr. Without the binary, the shim runs `bin/log-hc.mjs` with `bun` or `node`.
 - Participants are scoped by foreground agent process (`address@pid`). Restarting a new agent or dropping back to a plain shell in the same terminal pane never inherits an older agent's chats.
 - `hc put` file transfers within 15 seconds attach directly to the following message from the same sender, and inline local image paths render as clickable thumbnails.
-- Clickable deep links (`herdr-chat://<from>/<to>` or `~/.local/state/herdr-chats/threads/<id>.jsonl`) jump straight to the matching thread through `mod/chats/link.js`.
+- Clickable deep links (`herdr-chat://<from>/<to>` or `~/.local/state/herdr-chats/threads/<id>.jsonl`) jump straight to the matching thread through `mod/nexus-chats/link.js`.
 
 Environment overrides: `HERDR_CHATS_DISABLE=1` bypasses logging, `HERDR_CHATS_REAL_HC=/path/to/hc` pins the real `hc` binary, `HERDR_CHATS_DIR=/path` moves the store, `HERDR_CHATS_ASYNC=1` opts back into detached logging, `HERDR_CHATS_SYNC=1` (the old opt-in) still forces synchronous logging, and `HERDR_CHATS_LOGGER=js` uses the JS logger.
 
@@ -51,7 +51,7 @@ A list row shows the name, the time and the last message. Remote threads are rea
 
 ## TalkTo messages
 
-Herdr Chats does not connect to TalkTo. It has no daemon, no API key and no polling. A hook in the agent harness pipes what a session already saw to `bin/log-talkto.mjs` as one JSON payload on stdin:
+Nexus Chats does not connect to TalkTo. It has no daemon, no API key and no polling. A hook in the agent harness pipes what a session already saw to `bin/log-talkto.mjs` as one JSON payload on stdin:
 
 ```sh
 # a notice the TalkTo plugin delivered to this session
@@ -90,11 +90,11 @@ If your tool sends through `hc send` or `grokbot-send`, set `HERDR_CHATS_DISABLE
 
 ## Install
 
-Run the installer script to symlink `~/.local/share/herdr-chats/bin/hc` (and the loggers beside it) and install `mod/chats` into `~/.config/herdr-app/mods/chats`:
+Run the installer script to symlink `~/.local/share/herdr-chats/bin/hc` (and the loggers beside it) and install `mod/nexus-chats` into `~/.config/herdr-app/mods/nexus-chats`:
 
 ```sh
-git clone https://github.com/iurysza/herdr-chats
-cd herdr-chats
+git clone https://github.com/iurysza/nexus-chats
+cd nexus-chats
 ./scripts/install.sh
 ```
 
@@ -119,9 +119,9 @@ ln -sf "$PWD/bin/log-hc" ~/.local/share/herdr-chats/bin/log-hc
 
 `scripts/install.sh` makes the same link when the binary exists. Rebuild after you change `blood/`. To go back to the JS logger, remove the link. `node scripts/bench-logger.mjs` compares the two.
 
-## Herdr Inbox integration
+## Nexus UI integration
 
-Herdr Chats runs standalone (`mod.open:chats`) or docked in [Herdr Inbox](https://github.com/iurysza/herdr-inbox)'s right panel. When `~/.config/herdr-app/mods/chats/main.js` is installed, Herdr Inbox's `scripts/update.sh` preserves both the `chats` block inside `panel-body` and `"link_handlers": ["chats"]` in `nexus.json`, and ships the `mod:chats` bindings in `keys.json`.
+Nexus Chats runs standalone (`mod.open:nexus-chats`) or docked in [Nexus UI](https://github.com/iurysza/nexus-ui)'s right panel. When `~/.config/herdr-app/mods/nexus-chats/main.js` is installed, Nexus UI's `scripts/update.sh` preserves both the `chats` slot inside `panel-body` (`content.mod: "nexus-chats"`) and `"link_handlers": ["nexus-chats"]` in `nexus.json`, and ships the `mod:nexus-chats` bindings in `keys.json`.
 
 When docked, Inbox cards show a peer-chat badge (highlighted on unread messages) that focuses the agent and opens its thread through `nexus-tabs.chats-open`.
 
@@ -140,12 +140,12 @@ When docked, Inbox cards show a peer-chat badge (highlighted on unread messages)
 | `i` | Show or hide the details of the selected message |
 | `cmd-enter` | Focus the local terminal behind the selection: the one a remote conversation woke or spoke through |
 | `Esc` | Back out one level: details, open conversation, then return focus to the agent terminal (or close the overlay window) |
-| `ctrl-tab`, `ctrl-shift-tab` | Cycle right-panel tabs while focused inside Herdr Inbox |
+| `ctrl-tab`, `ctrl-shift-tab` | Cycle right-panel tabs while focused inside Nexus UI |
 | `cmd-w` | Close the Chats right-panel tab |
 
 ## Grok Bot thread
 
-Herdr Chats records both sides of external bot conversations (Grok Bot, HAL, Seek Deep, etc.) against the live `grokbot-bridge` session (`<bot>--<bridgeAddr>`, e.g. `grokbot--t1tr` or `hal--t1tr`) in the normal JSONL store so they appear in the Chats panel, count in Herdr Inbox badges, and stay queryable with `jq`.
+Nexus Chats records both sides of external bot conversations (Grok Bot, HAL, Seek Deep, etc.) against the live `grokbot-bridge` session (`<bot>--<bridgeAddr>`, e.g. `grokbot--t1tr` or `hal--t1tr`) in the normal JSONL store so they appear in the Chats panel, count in Nexus UI badges, and stay queryable with `jq`.
 
 - **Inbound (bot -> bridge):** `hc send` calls from outside Herdr whose text starts with `[<bot> task <id>]`, `[<bot> note <id>]`, `[grokbot/<bot> task <id>]`, `[from <bot> task:<id>]` or `[fyi from <bot>]` are logged automatically by the `hc` shim. For non-`hc` inbound paths, call `bin/log-grokbot.mjs in`.
 - **Outbound (bridge -> bot):** call `bin/log-grokbot.mjs out '<json>'` from `grokbot-send`. If `payload.bot` / `payload.to` or `--bot` is omitted, it automatically routes replies back to whichever named bot sent that task ID in the current bridge session (defaulting to `Grok Bot`).
@@ -162,7 +162,7 @@ node bin/log-grokbot.mjs in '[grokbot/seek-deep task s1] research GPUI'
 
 ## Architecture
 
-Start with the [Herdr Chats knowledge base](./ai-artifacts/_index.md). It defines the [domain language](./ai-artifacts/CONTEXT.md) and documents the [runtime architecture](./ai-artifacts/architecture.md), covering the PATH shim, `address@pid` instance isolation, store locking and Herdr Inbox link handling.
+Start with the [Nexus Chats knowledge base](./ai-artifacts/_index.md). It defines the [domain language](./ai-artifacts/CONTEXT.md) and documents the [runtime architecture](./ai-artifacts/architecture.md), covering the PATH shim, `address@pid` instance isolation, store locking and Nexus UI link handling.
 
 ## Checks
 
@@ -172,7 +172,7 @@ Build the native logger and run its tests, the shim integration suite, the JS an
 scripts/check.sh
 ```
 
-Text sizes, corners and repeated pieces come from Herdr Inbox's shared scale, vendored in `mod/chats/ui/`. Do not edit those copies: change them in Herdr Inbox, then run `scripts/vendor-ui.sh <inbox commit>`.
+Text sizes, corners and repeated pieces come from Nexus UI's shared scale, vendored in `mod/nexus-chats/ui/`. Do not edit those copies: change them in Nexus UI, then run `scripts/vendor-ui.sh <nexus-ui commit>`.
 
 ## Licence
 

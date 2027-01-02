@@ -11,7 +11,7 @@ import {
   parseThread,
   seenFingerprint,
   utf8ByteLength,
-} from "../mod/chats/model.js";
+} from "../mod/nexus-chats/model.js";
 
 const line = (i, extra = {}) => JSON.stringify({ id: `m${i}`, ts: 1_700_000_000_000 + i * 1000, from: i % 2 ? "t1@1" : "t2@2", to: i % 2 ? "t2@2" : "t1@1", kind: "message", text: `hello ${i} ünïcødé 🚀`, ...extra });
 const jsonl = (from, to) => Array.from({ length: to - from }, (_, k) => line(from + k)).join("\n") + "\n";
