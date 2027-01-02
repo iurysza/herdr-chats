@@ -172,6 +172,8 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
                   font,
                   div()
                     .flex_none()
+                    .min_w(22)
+                    .text_right()
                     .text_size(TEXT.body)
                     .line_height("19px")
                     .text_color(t.dim)
@@ -203,7 +205,10 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
               color: expanded ? undefined : t.accent,
               mono: false,
               icon: `${K.MOD}/icons/${expanded ? "chevron-up" : "chevron-down"}.svg`,
-            }).accessibility_label(expanded ? "Collapse message" : `Show full message (${moreHint})`),
+            })
+              .min_w(176)
+              .justify_center()
+              .accessibility_label(expanded ? "Collapse message" : `Show full message (${moreHint})`),
           ),
       ),
     );
@@ -1032,8 +1037,10 @@ export function inspector(view, t, font, K, message, thread, live) {
                         .child(String(r.value)),
                     ),
                   )
-                  .when(Boolean(r.onClick), (el) =>
-                    el.child(svg(`${K.MOD}/icons/external-link.svg`).size(11).mt(2).flex_none().text_color(t.accent)),
+                  .child(
+                    r.onClick
+                      ? svg(`${K.MOD}/icons/external-link.svg`).size(11).mt(2).flex_none().text_color(t.accent)
+                      : div().w(11).flex_none(),
                   ),
               ),
             ),
