@@ -730,9 +730,9 @@ export function formatClock(ts) {
 
 export function dayBounds(now = Date.now()) {
   const d = new Date(now);
-  const todayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const yestStart = todayStart - 86_400_000;
-  return { todayStart, yestStart, tomorrowStart: todayStart + 86_400_000 };
+  // Midnights from the calendar: a day is 23 or 25 hours long when the clocks change.
+  const midnight = (offset) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset).getTime();
+  return { todayStart: midnight(0), yestStart: midnight(-1), tomorrowStart: midnight(1) };
 }
 
 export function formatDayFast(ts, bounds) {
