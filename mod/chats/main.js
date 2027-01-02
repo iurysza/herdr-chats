@@ -3,7 +3,7 @@
 // that crossed or stayed inside this Mac: TalkTo channels and DMs, bot threads, live local pairs).
 // Reads ~/.local/state/herdr-chats/ (written by the hc PATH shim and the passive TalkTo logger).
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, Popup, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import {
   agents,
   appHome,
@@ -46,8 +46,6 @@ import {
   defaultScope,
   flattenPeerSections,
   flattenSections,
-  formatBytes,
-  formatClock,
   formatRelativeTime,
   formatSlugLabel,
   harnessGlyph,
@@ -59,7 +57,6 @@ import {
   nextLargeThreadEntry,
   nextThreadEntry,
   utf8ByteLength,
-  normalizeProgram,
   otherScope,
   parseIndex,
   peerSections,
@@ -985,11 +982,6 @@ export default class Chats extends View {
     cx.notify();
   }
 
-  closeInspector(cx) {
-    this.inspecting = false;
-    cx.notify();
-  }
-
   jumpTo(address, cx) {
     if (!address) return;
     this.hot = null;
@@ -1123,7 +1115,7 @@ export default class Chats extends View {
     const done = () => cx.stop_propagation();
     if (k === "escape") {
       // Esc backs out one level at a time: inspector, open thread, then the panel.
-      if (this.inspecting) this.closeInspector(cx);
+      if (this.inspecting) this.toggleInspector(cx);
       else if (computer && this.openId) this.closeThread(cx);
       else if (!computer && !ui.showList && ui.canBackToPeerList) {
         this.showAll = true;
@@ -1312,7 +1304,6 @@ export default class Chats extends View {
     if (!att) return null;
     const attId = `chat-att-${key}`;
     const hot = this.hot === attId;
-    const sizeLabel = formatBytes(att.size);
     const relImg = att.isImage && att.path ? this.cachedImages.get(att.path) : null;
     const imgFailed = Boolean(att.isImage && att.path && this.failedImages.has(att.path));
     const topMargin = first && compact ? 0 : 6;
@@ -1348,7 +1339,7 @@ export default class Chats extends View {
             .child(
               relImg
                 ? image(relImg).size_full()
-                : div().text_size(TEXT.label).text_color(t.dim).child(imgFailed ? "Image unavailable" : "Loading preview…"),
+                : div().text_size(TEXT.label).text_color(t.dim).child(imgFailed ? "Image unavailable" : "Loading"),
             ),
         )
         .child(
@@ -1356,9 +1347,7 @@ export default class Chats extends View {
             .w_full()
             .px(8)
             .py(5)
-            .gap(6)
             .items_center()
-            .justify_between()
             .bg(t.surface)
             .border_t_1()
             .border_color(t.border)
@@ -1371,22 +1360,6 @@ export default class Chats extends View {
                 .font_medium()
                 .text_color(hot ? t.foreground : t.muted)
                 .child(att.name || "image"),
-            )
-            .child(
-              h_flex()
-                .flex_none()
-                .gap(5)
-                .items_center()
-                .when(Boolean(sizeLabel), (el) =>
-                  el.child(withMono(font, div().text_size(TEXT.label).text_color(t.dim).child(sizeLabel))),
-                )
-                .child(
-                  svg(`${MOD}/icons/external-link.svg`)
-                    .size(11)
-                    .flex_none()
-                    .text_color(hot ? t.foreground : t.dim)
-                    .opacity(hot ? 1 : 0.65),
-                ),
             ),
         );
     }
@@ -1394,9 +1367,9 @@ export default class Chats extends View {
     return h_flex()
       .id(attId)
       .when(topMargin > 0, (el) => el.mt(topMargin))
-      .min_w(180)
       .max_w_full()
-      .p(7)
+      .px(8)
+      .py(6)
       .gap(8)
       .items_center()
       .rounded(RADIUS.md)
@@ -1413,33 +1386,8 @@ export default class Chats extends View {
         cx.stop_propagation();
         this.openInFiles(att.path);
       })
-      .child(
-        h_flex()
-          .size(28)
-          .flex_none()
-          .items_center()
-          .justify_center()
-          .rounded(RADIUS.sm)
-          .bg(alpha(t.foreground, "0c"))
-          .child(svg(`${MOD}/icons/paperclip.svg`).size(13).text_color(hot ? t.foreground : t.muted)),
-      )
-      .child(
-        v_flex()
-          .flex_1()
-          .min_w(0)
-          .gap(1)
-          .child(div().truncate().text_size(TEXT.body).font_medium().text_color(t.foreground).child(att.name || "attachment"))
-          .when(Boolean(sizeLabel), (el) =>
-            el.child(withMono(font, div().text_size(TEXT.label).text_color(t.dim).child(sizeLabel))),
-          ),
-      )
-      .child(
-        svg(`${MOD}/icons/external-link.svg`)
-          .size(11)
-          .flex_none()
-          .text_color(hot ? t.foreground : t.dim)
-          .opacity(hot ? 0.95 : 0.45),
-      );
+      .child(svg(`${MOD}/icons/paperclip.svg`).size(13).flex_none().text_color(hot ? t.foreground : t.muted))
+      .child(div().min_w(0).truncate().text_size(TEXT.body).font_medium().text_color(t.foreground).child(att.name || "attachment"));
   }
 
   renderMessages(t, font, me, peer, live) {
@@ -1457,7 +1405,7 @@ export default class Chats extends View {
           .child(
             button(t, "chats-load-earlier", {
               variant: "outline",
-              text: `Show ${Math.min(hiddenCount, DEFAULT_MSG_WINDOW)} earlier (${hiddenCount} hidden)`,
+              text: "Show earlier",
               act: (cx) => {
                 this.msgWindow += DEFAULT_MSG_WINDOW;
                 cx.notify();
@@ -1469,7 +1417,7 @@ export default class Chats extends View {
 
     for (let i = 0; i < annotated.length; i++) {
       const { message: m, day, dayBreak, sameAsPrev } = annotated[i];
-      if (dayBreak) items.push(U.dayDivider(t, KIT, day, i > 0));
+      if (dayBreak) items.push(U.dayDivider(t, day, i > 0));
 
       const isHuman = m.from === "human" || m.fromAddress === "human";
       const isMe = !isHuman && (m.from === peer.myId || (m.fromAddress || addressOfParticipant(m.from)) === me.address);
@@ -1481,25 +1429,9 @@ export default class Chats extends View {
         : isMe
           ? (me.name || peer.myStoredName || storedSender?.name || m.fromName)
           : (peer.peerName || storedSender?.name || m.fromName);
-      const senderProgram = isHuman
-        ? "human"
-        : (m.fromProgram || storedSender?.program || (isMe ? (peer.myStoredProgram || me.programKey) : peer.peerProgram));
-      const sameProgramAsLiveMe = isMe && normalizeProgram(senderProgram) === normalizeProgram(me.programKey);
-      const senderProgramObj = isHuman
-        ? null
-        : isMe
-          ? (sameProgramAsLiveMe ? me.program : null)
-          : (!peer.exited && normalizeProgram(senderProgram) === normalizeProgram(peer.peerProgram) ? peer.peerProgramObj : null);
-      const nameColor = isHuman ? t.ansi2 : isMe ? t.accent : t.foreground;
       const selected = Boolean(this.selMsgId) && m.id === this.selMsgId;
-      const bubbleBg = isHuman ? alpha(t.ansi2, "14") : isMe ? alpha(t.accent, "14") : t.surface;
-      const bubbleBorder = selected
-        ? alpha(t.accent, "88")
-        : isHuman
-          ? alpha(t.ansi2, "30")
-          : isMe
-            ? alpha(t.accent, "32")
-            : alpha(t.foreground, "14");
+      const bubbleBg = rightSide ? alpha(t.accent, "14") : t.surface;
+      const bubbleBorder = selected ? alpha(t.accent, "88") : "#00000000";
 
       const atts = Array.isArray(m.attachments) ? m.attachments : [];
       const showText = Boolean(m.text) && !isSyntheticPutMessage(m, atts);
@@ -1508,76 +1440,18 @@ export default class Chats extends View {
       const mv = showText ? messageView(m) : null;
       const parsed = mv ? mv.parsed : null;
       const bodyText = mv ? mv.bodyText : (m.text || "");
-      const headerStrip = parsed ? U.structuredHeaderStrip(t, font, KIT, parsed, senderName) : null;
+      const headerStrip = parsed ? U.structuredHeaderStrip(t, parsed) : null;
       const expandKey = `${peer.threadId || "local"}:${m.id || i}:${i}`;
       if (mv && mv.clip.truncated) expandKeys.set(m.id, expandKey);
 
-      // Top-aligned 24px avatar on the first message of each sender burst; clean blank gutter on continuations.
-      const avatarId = `chat-avatar-${i}`;
-      const avatarHot = this.hot === avatarId;
-      const senderExited = !isMe && !isHuman && peer.exited;
-      const senderBot = !isMe && !isHuman && peer.external;
-      const avatarSlot = sameAsPrev
-        ? div().w(24).h(24).flex_none()
-        : Popup.new(
-            `tip-${avatarId}`,
-            div()
-              .id(avatarId)
-              .mt(2)
-              .flex_none()
-              .on_hover((on, cx) => this.setHot(avatarId, on, cx))
-              .child(programBadge(t, font, senderProgram, senderProgramObj, ROW.sm, RADIUS.md)),
-          )
-            .anchor(rightSide ? "bottom_right" : "bottom_left")
-            .when(avatarHot, (pop) =>
-              pop.content(
-                h_flex()
-                  .id(`tip-body-${avatarId}`)
-                  .mb(4)
-                  .px(8)
-                  .py(4)
-                  .gap(5)
-                  .items_center()
-                  .rounded(RADIUS.md)
-                  .border_1()
-                  .border_color(t.border)
-                  .bg(t.chrome)
-                  .shadow_md()
-                  .child(div().text_size(TEXT.body).font_medium().text_color(t.foreground).child(senderName))
-                  .when(senderExited || senderBot, (el) =>
-                    el.child(div().text_size(TEXT.label).text_color(t.dim).child(senderBot ? "Bot" : "Closed")),
-                  ),
-              ),
-            );
-
-      const clockText = formatClock(m.ts);
-      const metaRow = !sameAsPrev
-        ? h_flex()
-            .max_w_full()
-            .px(2)
-            .gap(6)
-            .items_center()
-            .when(rightSide, (el) => el.justify_end())
-            .child(
-              div()
-                .max_w(190)
-                .truncate()
-                .text_size(TEXT.body)
-                .font_semibold()
-                .text_color(nameColor)
-                .child(senderName),
-            )
-            .when(Boolean(clockText), (el) =>
-              el.child(withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(clockText))),
-            )
-        : null;
+      const metaRow = sameAsPrev ? null : U.messageMeta(t, senderName, m.ts);
 
       const bubble = v_flex()
         .id(`chats-lmsg-${i}`)
         .max_w_full()
         .when(isMediaOnly, (el) => el.p(4))
         .when(isFilesOnly, (el) => el.p(5))
-        .when(!isMediaOnly && !isFilesOnly, (el) => el.px(16).py(13))
+        .when(!isMediaOnly && !isFilesOnly, (el) => el.px(12).py(8))
         .rounded(RADIUS.lg)
         .bg(bubbleBg)
         .border_1()
@@ -1614,13 +1488,10 @@ export default class Chats extends View {
         h_flex()
           .w_full()
           .when(!sameAsPrev && i > 0 && !dayBreak, (el) => el.mt(14))
-          .when(sameAsPrev, (el) => el.mt(6))
+          .when(sameAsPrev, (el) => el.mt(4))
           .when(rightSide, (el) => el.pl(28).justify_end())
           .when(!rightSide, (el) => el.pr(28).justify_start())
-          .gap(10)
-          .items_start()
-          .when(!rightSide, (el) => el.child(avatarSlot).child(bubbleCol))
-          .when(rightSide, (el) => el.child(bubbleCol).child(avatarSlot)),
+          .child(bubbleCol),
       );
     }
 

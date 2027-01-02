@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, defaultScope, otherScope, boundaryLabel, remoteRow, localRows, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, threadHeaderMeta });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, defaultScope, otherScope, remoteRow, localRows, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, threadHeaderMeta });`,
 );
 fn(exportsObj);
 
@@ -359,8 +359,6 @@ assert.equal(focusCalls, 1);
   assert.equal(U.defaultScope(true, 0), U.SCOPE_COMPUTER);
   assert.equal(U.defaultScope(false, 3), U.SCOPE_COMPUTER);
   assert.equal(U.otherScope(U.SCOPE_COMPUTER), U.SCOPE_TERMINAL);
-  assert.equal(U.boundaryLabel("ext->local"), "ext→local");
-  assert.equal(U.boundaryLabel("local<->local"), "local↔local");
 
   // Sections: channels, remote grouped by actor (TalkTo DM and bot thread alike), local only while live.
   const all = U.computerSections(idx, live, {}, { now });
@@ -420,7 +418,6 @@ assert.equal(focusCalls, 1);
   const prov = U.provenanceRows(msgs[0], idx.threads["tt-5f0c1a2b-dm-c2"], idx);
   const get = (rows, label) => rows.find((r) => r.label === label);
   assert.equal(get(prov, "transport").value, "talkto");
-  assert.equal(get(prov, "boundary").value, "ext→local");
   assert.equal(get(prov, "server").value, `podA · ${SRV}`);
   assert.equal(get(prov, "sequence").value, "7");
   assert.equal(get(prov, "woke terminal").terminal, "t10");
@@ -429,10 +426,8 @@ assert.equal(focusCalls, 1);
   assert.equal(get(U.provenanceRows(msgs[1], idx.threads["tt-5f0c1a2b-dm-c2"], idx), "via terminal").terminal, "t11");
   const localProv = U.provenanceRows({ id: "abc", from: "t10@100", to: "t11@110", fromName: "Alpha", fromAddress: "t10", toAddress: "t11", kind: "message" }, idx.threads["t10@100--t11@110"], idx);
   assert.equal(get(localProv, "transport").value, "hc");
-  assert.equal(get(localProv, "boundary").value, "local↔local");
   assert.equal(get(localProv, "event").value, "hc:abc");
   const botProv = U.provenanceRows({ id: "x", from: "relaybot", to: "t10@100", kind: "message" }, idx.threads["relaybot--t10@100"], idx);
-  assert.equal(get(botProv, "boundary").value, "ext→local");
   assert.equal(get(botProv, "transport").value, "hc");
   assert.equal(get(botProv, "project"), undefined);
   const projProv = U.provenanceRows(

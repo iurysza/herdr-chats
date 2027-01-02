@@ -804,11 +804,6 @@ export function otherScope(scope) {
   return scope === SCOPE_COMPUTER ? SCOPE_TERMINAL : SCOPE_COMPUTER;
 }
 
-/** "ext->local" -> "ext→local", "local<->local" -> "local↔local". */
-export function boundaryLabel(boundary) {
-  return String(boundary || "").replace("<->", "↔").replace("->", "→");
-}
-
 const shortId = (id) => {
   const s = String(id || "");
   return s.length > 10 ? `${s.slice(0, 8)}…` : s;
@@ -1115,17 +1110,16 @@ export function provenanceRows(message, thread, index = null) {
         : joinDot(thread?.selfName || message.toName, message.to || thread?.selfId);
     return [
       { label: "transport", value: message.transport || "talkto" },
-      { label: "boundary", value: boundaryLabel(message.boundary) },
       { label: "server", value: joinDot(thread?.serverName, message.serverId || thread?.serverId) },
       { label: "conversation", value: joinDot(channel ? "channel" : "dm", thread?.conversationName, message.conversationId || thread?.conversationId) },
-      { label: "sequence", value: message.sequence === null || message.sequence === undefined ? "—" : String(message.sequence) },
-      { label: "messageId", value: message.messageId || "—" },
+      ...(message.sequence === null || message.sequence === undefined ? [] : [{ label: "sequence", value: String(message.sequence) }]),
+      ...(message.messageId ? [{ label: "message", value: message.messageId }] : []),
       { label: "from", value: joinDot(message.fromName, message.fromAgentType, message.from) || "—" },
       { label: "to", value: to || "—" },
       ...(message.via ? [{ label: "via terminal", value: joinDot(message.via.address, message.via.name), terminal: message.via.address }] : []),
       ...(message.wakes?.length
         ? message.wakes.map((w) => ({ label: "woke terminal", value: joinDot(w.address, w.name, w.by, formatClock(w.at)), terminal: w.address }))
-        : [{ label: "woke terminal", value: message.outbound ? "—" : (message.partial ? "none (held summary)" : "none recorded") }]),
+        : []),
       ...(message.confirms?.length ? [{ label: "confirmed by", value: message.confirms.map((c) => c.name || c.by).join(", ") }] : []),
       ...(message.isUrgent ? [{ label: "priority", value: "urgent" }] : []),
       ...(message.partial ? [{ label: "body", value: "first line only (held channel summary)" }] : []),
@@ -1138,9 +1132,7 @@ export function provenanceRows(message, thread, index = null) {
   const meta = message.meta && typeof message.meta === "object" ? message.meta : {};
   return [
     { label: "transport", value: transport },
-    { label: "boundary", value: boundaryLabel(fromBot ? "ext->local" : toBot ? "local->ext" : "local<->local") },
     { label: "conversation", value: joinDot("local", thread?.id) },
-    { label: "kind", value: message.kind || "message" },
     { label: "from", value: joinDot(message.fromName, message.fromProgram, message.from) || "—", terminal: fromBot ? null : (message.fromAddress || null) },
     { label: "to", value: joinDot(message.toName, message.toProgram, message.to) || "—", terminal: toBot ? null : (message.toAddress || null) },
     ...(index?.agents?.[message.from]?.sessionId ? [{ label: "session", value: index.agents[message.from].sessionId }] : []),

@@ -27,27 +27,35 @@ import { RADIUS, ROW, TEXT } from "./ui/tokens.js";
 
 const CLEAR = "#00000000";
 
-/** Quiet topic label rendered above a bubble body when a message carries a structured `[topic]` prefix (no status pills or divider bars). */
-export function structuredHeaderStrip(t, font, K, parsed) {
+/** The topic of a message that carries a `[topic]` prefix, above its body. */
+export function structuredHeaderStrip(t, parsed) {
   if (!parsed?.structured || !parsed.tag) return null;
-  return h_flex()
-    .w_full()
-    .mb(4)
-    .items_center()
-    .child(K.withMono(font, div().text_size(TEXT.label).text_color(t.dim).child(parsed.tag)));
+  return div().w_full().mb(4).truncate().text_size(TEXT.label).text_color(t.dim).child(parsed.tag);
 }
 
-/** Centered Quiet Dossier day divider with hairline rules. */
-export function dayDivider(t, K, day, topSpace = false) {
+/** The day, where it changes. */
+export function dayDivider(t, day, topSpace = false) {
   return h_flex()
     .w_full()
     .when(topSpace, (el) => el.mt(10))
     .my(6)
-    .gap(10)
+    .justify_center()
+    .child(div().text_size(TEXT.label).text_color(t.dim).child(day));
+}
+
+/** Who and when, over the first message of a run from one sender. */
+export function messageMeta(t, name, ts, urgent = false) {
+  const clock = formatClock(ts);
+  return h_flex()
+    .max_w_full()
+    .px(2)
+    .gap(6)
     .items_center()
-    .child(div().h(1).flex_1().bg(K.alpha(t.border, "99")))
-    .child(badge(t, undefined, day))
-    .child(div().h(1).flex_1().bg(K.alpha(t.border, "99")));
+    .text_size(TEXT.label)
+    .text_color(t.dim)
+    .child(div().min_w(0).max_w(190).truncate().font_medium().text_color(t.muted).child(name))
+    .when(urgent, (el) => el.child(div().flex_none().font_medium().text_color(t.blocked ?? t.ansi1 ?? t.muted).child("Urgent")))
+    .when(Boolean(clock), (el) => el.child(div().flex_none().child(clock)));
 }
 
 /** Multi-paragraph structured message body with headings, lists, @mention tinting, and Show full / Collapse. */
@@ -179,9 +187,6 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
   };
 
   const toggleId = expandKey ? `chats-expand-${expandKey.replace(/[^a-zA-Z0-9_-]/g, "_")}` : null;
-  const moreHint = clipped.hiddenLines > 0
-    ? `${clipped.totalLines} ${clipped.totalLines === 1 ? "line" : "lines"}`
-    : `+${clipped.hiddenChars} chars`;
   return v_flex()
     .w_full()
     .gap(10)
@@ -189,15 +194,15 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
     .when(clipped.truncated && Boolean(expandKey), (el) =>
       el.child(
         h_flex()
-          .mt(2)
-          .items_center()
-          .child(
-            chip(t, toggleId, expanded ? "Collapse" : `Show full message · ${moreHint}`, (cx) => view.toggleExpandMessage(expandKey, cx), {
-              color: expanded ? undefined : t.accent,
-              mono: false,
-              icon: `${K.MOD}/icons/${expanded ? "chevron-up" : "chevron-down"}.svg`,
-            }).accessibility_label(expanded ? "Collapse message" : `Show full message (${moreHint})`),
-          ),
+          .id(toggleId)
+          .cursor_pointer()
+          .role("button")
+          .accessibility_label(expanded ? "Show less of this message" : "Show the whole message")
+          .text_size(TEXT.body)
+          .text_color(t.accent)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); view.toggleExpandMessage(expandKey, cx); })
+          .child(expanded ? "Show less" : "Show more"),
       ),
     );
 }
@@ -248,19 +253,25 @@ export function rowBadge(t, font, K, row, size = 28, radius = RADIUS.lg) {
   return K.programBadge(t, font, row.peer?.peerProgram || row.me.programKey, row.peer?.peerProgramObj || row.me.program, size, radius);
 }
 
-/** Tinted wake receipt chip tucked beneath a message (`⚡ woke t204 · Shepherd · 20:06`). */
-function wakeReceiptChip(view, t, font, K, w, id, alive) {
-  const icon = `${K.MOD}/icons/zap.svg`;
-  const mark = alive
-    ? chip(t, id, w.label, (cx) => view.jumpTo(w.address, cx), { color: t.working ?? t.accent, icon })
-        .accessibility_label(`Jump to ${w.address}`)
-        .tooltip(`Jump to ${w.address} (⌘↵)`)
-    : badge(t, id, w.label, { size: "md", mono: true, icon });
-  return mark
-    .when(Boolean(w.at), (el) =>
-      el.child(K.withMono(font, div().flex_none().text_size(TEXT.micro).text_color(t.dim).child(formatClock(w.at)))),
+/** Which terminal a message woke, under it; a press goes there while it is live. */
+function wakeReceipt(view, t, w, id, alive) {
+  return div()
+    .id(id)
+    .px(2)
+    .truncate()
+    .text_size(TEXT.label)
+    .text_color(t.dim)
+    .when(alive, (el) =>
+      el
+        .cursor_pointer()
+        .hover((s) => s.text_color(t.foreground))
+        .role("button")
+        .accessibility_label(`Go to ${w.address}`)
+        .tooltip(`Go to ${w.address} (⌘↵)`)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); view.jumpTo(w.address, cx); }),
     )
-    .when(!alive, (el) => el.child(div().text_size(TEXT.micro).text_color(t.dim).child("closed")));
+    .child(`Woke ${w.name || w.address || "a terminal"}`);
 }
 
 /** List-view top bar: which chats the list shows. */
@@ -515,11 +526,7 @@ export function threadHeader(view, t, font, K, {
     );
 }
 
-/**
- * Remote conversation stream (TalkTo channels & DMs) rendered in Quiet Dossier cards:
- * burst-grouped, top-aligned avatars, structured status/tag parsing, @mention highlighting,
- * expandable long bodies, and clickable wake receipt chips.
- */
+/** A TalkTo channel or direct chat: each message, and the terminals it woke. */
 export function remoteStream(view, t, font, K, thread, messages, live) {
   const { visible, hiddenCount, annotated } = view.annotatedWindow
     ? view.annotatedWindow(messages, view.msgWindow)
@@ -540,7 +547,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
         .child(
           button(t, "chats-remote-earlier", {
             variant: "outline",
-            text: `Show ${Math.min(hiddenCount, DEFAULT_MSG_WINDOW)} earlier (${hiddenCount} hidden)`,
+            text: "Show earlier",
             act: (cx) => {
               view.msgWindow += DEFAULT_MSG_WINDOW;
               cx.notify();
@@ -551,7 +558,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
   }
 
   annotated.forEach(({ message: m, day, dayBreak, sameAsPrev }, i) => {
-    if (dayBreak) items.push(dayDivider(t, K, day, i > 0));
+    if (dayBreak) items.push(dayDivider(t, day, i > 0));
 
     const selected = Boolean(view.selMsgId) && m.id === selectedId;
     const outbound = Boolean(m.outbound);
@@ -560,54 +567,18 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     const mv = messageView(m);
     const parsed = mv.parsed;
     const bodyText = mv.bodyText;
-    const headerStrip = structuredHeaderStrip(t, font, K, parsed, name);
+    const headerStrip = structuredHeaderStrip(t, parsed);
     const expandKey = `${thread?.id || "remote"}:${m.id || i}:${i}`;
     if (mv.clip.truncated) expandKeys.set(m.id, expandKey);
-    const via = m.via
-      ? [`via ${m.via.address}`, m.via.name, m.sequence !== null && m.sequence !== undefined ? `seq ${m.sequence}` : null].filter(Boolean).join(" · ")
-      : null;
-
     const cardBg = outbound ? K.alpha(t.accent, "14") : t.surface;
-    const cardBorder = selected
-      ? K.alpha(t.accent, "88")
-      : outbound
-        ? K.alpha(t.accent, "32")
-        : K.alpha(t.foreground, "14");
-
-    const avatarSlot = sameAsPrev
-      ? div().w(24).h(24).flex_none()
-      : actorBadge(t, font, K, name, ROW.sm, RADIUS.md);
-
-    const metaRow = !sameAsPrev
-      ? h_flex()
-          .w_full()
-          .px(2)
-          .gap(6)
-          .items_center()
-          .when(rightSide, (el) => el.justify_end())
-          .child(
-            div()
-              .max_w(190)
-              .truncate()
-              .text_size(TEXT.body)
-              .font_semibold()
-              .text_color(outbound ? t.accent : t.foreground)
-              .child(name),
-          )
-          .when(Boolean(m.fromAgentType), (x) =>
-            x.child(div().flex_none().text_size(TEXT.label).text_color(t.dim).child(m.fromAgentType)),
-          )
-          .when(Boolean(m.isUrgent), (x) =>
-            x.child(div().flex_none().text_size(TEXT.label).font_medium().text_color(t.blocked ?? t.ansi1 ?? t.muted).child("urgent")),
-          )
-          .child(K.withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(formatClock(m.ts))))
-      : null;
+    const cardBorder = selected ? K.alpha(t.accent, "88") : CLEAR;
+    const metaRow = sameAsPrev ? null : messageMeta(t, name, m.ts, Boolean(m.isUrgent));
 
     const card = v_flex()
       .id(`chats-rmsg-${i}`)
       .max_w_full()
-      .px(16)
-      .py(13)
+      .px(12)
+      .py(8)
       .rounded(RADIUS.lg)
       .bg(cardBg)
       .border_1()
@@ -624,42 +595,11 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
         }),
       )
       .when(Boolean(m.partial), (el) =>
-        el.child(div().mt(6).text_size(TEXT.label).text_color(t.dim).child("First line only · held summary")),
+        el.child(div().mt(6).text_size(TEXT.label).text_color(t.dim).child("First line only")),
       );
 
-    const hasReceipts = m.wakes.length > 0 || m.confirms.length > 0 || Boolean(via);
-    const receiptsCol = hasReceipts
-      ? v_flex()
-          .mt(4)
-          .gap(4)
-          .when(rightSide, (el) => el.items_end())
-          .when(!rightSide, (el) => el.items_start())
-          .when(m.wakes.length > 0, (el) =>
-            el.child(
-              h_flex()
-                .flex_wrap()
-                .gap(5)
-                .when(rightSide, (x) => x.justify_end())
-                .children(
-                  m.wakes.map((w, j) => {
-                    const alive = Boolean(w.address && live.has(w.address));
-                    return wakeReceiptChip(view, t, font, K, w, `chats-wake-${i}-${j}`, alive);
-                  }),
-                ),
-            ),
-          )
-          .when(Boolean(via), (el) =>
-            el.child(K.withMono(font, div().px(2).text_size(TEXT.label).text_color(t.dim).child(via))),
-          )
-          .when(m.confirms.length > 0, (el) =>
-            el.child(
-              K.withMono(
-                font,
-                div().px(2).text_size(TEXT.label).text_color(t.dim).child(`confirmed by ${m.confirms.map((c) => c.name || c.by).join(", ")}`),
-              ),
-            ),
-          )
-      : null;
+    const receipts = m.wakes.map((w, j) =>
+      wakeReceipt(view, t, w, `chats-wake-${i}-${j}`, Boolean(w.address && live.has(w.address))));
 
     const col = v_flex()
       .min_w(0)
@@ -670,21 +610,18 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
       .when(!rightSide, (el) => el.items_start())
       .when(Boolean(metaRow), (el) => el.child(metaRow))
       .child(card)
-      .when(Boolean(receiptsCol), (el) => el.child(receiptsCol));
+      .children(receipts);
 
     msgIndex.set(m.id, items.length);
     items.push(
       h_flex()
         .w_full()
         .when(!sameAsPrev && i > 0 && !dayBreak, (el) => el.mt(14))
-        .when(sameAsPrev, (el) => el.mt(6))
+        .when(sameAsPrev, (el) => el.mt(4))
         .when(!isChannel && rightSide, (el) => el.pl(28).justify_end())
         .when(!isChannel && !rightSide, (el) => el.pr(28).justify_start())
         .when(isChannel, (el) => el.justify_start())
-        .gap(10)
-        .items_start()
-        .when(!rightSide, (el) => el.child(avatarSlot).child(col))
-        .when(rightSide, (el) => el.child(col).child(avatarSlot)),
+        .child(col),
     );
   });
 
@@ -704,7 +641,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     .children(items);
 }
 
-/** Quiet Dossier Provenance Inspector: crisp label/value card + close `×` button. */
+/** Everything recorded about one message: its ids, its terminals and its text as it was sent. */
 export function inspector(view, t, font, K, message, thread, live) {
   const rows = provenanceRows(message, thread, view.index);
   const file = rawEventFile(view.storeDir, message);
@@ -715,7 +652,7 @@ export function inspector(view, t, font, K, message, thread, live) {
       value: r.value,
       onClick: r.terminal && live.has(r.terminal) ? (_e, cx) => view.jumpTo(r.terminal, cx) : null,
     })),
-    ...(file ? [{ id: "file", label: "raw event", value: file, onClick: () => view.openInFiles(file) }] : []),
+    ...(file ? [{ id: "file", label: "log file", value: file, onClick: () => view.openInFiles(file) }] : []),
   ];
 
   return v_flex()
@@ -724,28 +661,6 @@ export function inspector(view, t, font, K, message, thread, live) {
     .min_h(0)
     .w_full()
     .bg(t.background)
-    .child(
-      h_flex()
-        .flex_none()
-        .w_full()
-        .h(38)
-        .px(12)
-        .gap(8)
-        .items_center()
-        .border_b_1()
-        .border_color(K.alpha(t.border, "99"))
-        .child(svg(`${K.MOD}/icons/info.svg`).size(13).flex_none().text_color(t.accent))
-        .child(div().flex_none().text_size(TEXT.body).font_semibold().text_color(t.foreground).child("Provenance"))
-        .child(
-          K.withMono(
-            font,
-            div().flex_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.dim).child(message.id || ""),
-          ),
-        )
-        .child(
-          headerIconBtn(view, t, K, { id: "chats-prov-close", icon: "x", label: "Close provenance inspector", tooltip: "Close (i / Esc)", onClick: (cx) => view.closeInspector(cx) }),
-        ),
-    )
     .child(
       v_flex()
         .id("chats-prov-scroll")
@@ -758,21 +673,16 @@ export function inspector(view, t, font, K, message, thread, live) {
         .child(
           v_flex()
             .w_full()
-            .rounded(RADIUS.lg)
-            .bg(t.surface)
-            .border_1()
-            .border_color(K.alpha(t.foreground, "14"))
-            .overflow_hidden()
             .children(
-              allRows.map((r, idx) =>
+              allRows.map((r) =>
                 h_flex()
                   .id(`chats-prov-${r.id}`)
                   .w_full()
-                  .px(12)
-                  .py(8)
+                  .px(8)
+                  .py(4)
+                  .rounded(RADIUS.md)
                   .gap(10)
                   .items_start()
-                  .when(idx > 0, (el) => el.border_t_1().border_color(K.alpha(t.border, "80")))
                   .when(Boolean(r.onClick), (el) =>
                     el
                       .cursor_pointer()
@@ -801,9 +711,6 @@ export function inspector(view, t, font, K, message, thread, live) {
                         .text_color(r.onClick ? t.accent : t.foreground)
                         .child(String(r.value)),
                     ),
-                  )
-                  .when(Boolean(r.onClick), (el) =>
-                    el.child(svg(`${K.MOD}/icons/external-link.svg`).size(11).mt(2).flex_none().text_color(t.accent)),
                   ),
               ),
             ),
@@ -812,14 +719,9 @@ export function inspector(view, t, font, K, message, thread, live) {
           el.child(
             v_flex()
               .w_full()
-              .px(12)
-              .py(10)
+              .px(8)
               .gap(6)
-              .rounded(RADIUS.lg)
-              .bg(t.surface)
-              .border_1()
-              .border_color(K.alpha(t.foreground, "14"))
-              .child(groupLabel(t, "RAW MESSAGE"))
+              .child(groupLabel(t, "As sent"))
               .child(
                 div()
                   .w_full()
