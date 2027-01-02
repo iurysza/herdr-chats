@@ -754,14 +754,25 @@ export default class Chats extends View {
     }
   }
 
+  /** index.json's text, null when there is none, or undefined when it can't be read right now. */
+  async readIndexText() {
+    const file = `${this.storeDir}/index.json`;
+    try {
+      return await readTextFile(file);
+    } catch { /* over readTextFile's 1 MiB limit: exec takes up to 8 MiB */ }
+    try {
+      const res = await exec("cat", [file]);
+      return res.code === 0 ? res.stdout : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async reloadIndexOnce(cx, forceThreadRefresh) {
     this.applyFocusAndJump();
-    let rawIdx = null;
-    try {
-      rawIdx = await readTextFile(`${this.storeDir}/index.json`);
-    } catch {
-      rawIdx = null;
-    }
+    // A failed read keeps the index already on screen.
+    const read = await this.readIndexText();
+    const rawIdx = read === undefined ? this.lastRawIdx : read;
     if (this.closed) return;
 
     const idxChanged = rawIdx !== this.lastRawIdx;
