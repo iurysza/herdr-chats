@@ -33,7 +33,6 @@ import {
   DEFAULT_MSG_WINDOW,
   JUMP_KEY,
   SCOPE_COMPUTER,
-  SCOPE_TERMINAL,
   SEEN_KEY,
   addressOfParticipant,
   annotateMessageBursts,
@@ -1515,7 +1514,7 @@ export default class Chats extends View {
       );
   }
 
-  renderMessages(t, font, me, peer, live) {
+  renderMessages(t, font, me, peer) {
     const { visible, hiddenCount, annotated } = this.annotatedWindow(this.messages, this.msgWindow);
     const items = [];
     const msgIndex = new Map();
@@ -1581,7 +1580,7 @@ export default class Chats extends View {
       const mv = showText ? messageView(m) : null;
       const parsed = mv ? mv.parsed : null;
       const bodyText = mv ? mv.bodyText : (m.text || "");
-      const headerStrip = parsed ? U.structuredHeaderStrip(t, font, KIT, parsed, senderName) : null;
+      const headerStrip = parsed ? U.structuredHeaderStrip(t, font, KIT, parsed) : null;
       const expandKey = `${peer.threadId || "local"}:${m.id || i}`;
       if (mv && mv.clip.truncated) expandKeys.set(m.id, expandKey);
 
@@ -1743,7 +1742,7 @@ export default class Chats extends View {
       ? { live: { live: new Map(), key: "" }, seen: { seen: {}, key: "" } }
       : { live: this.liveSnapshot(), seen: this.seenSnapshot() };
     const shown = this.shownView(snap);
-    const { live, seen, scope, computer, sections, openThread, showPeerList, activePeer, shownThreadId } = shown;
+    const { live, scope, computer, sections, openThread, showPeerList, activePeer, shownThreadId } = shown;
     const myLive = this.lastAgent ? live.get(this.lastAgent) : null;
     if (!checking() && this.lastAgent && myLive?.isAgent) {
       this.probeFgPid(this.lastAgent, cx, false);
@@ -1924,7 +1923,7 @@ export default class Chats extends View {
           .child(
             inspected
               ? U.inspector(this, t, font, KIT, inspected, inspectedThread, live)
-              : this.renderMessages(t, font, me, activePeer, live),
+              : this.renderMessages(t, font, me, activePeer),
           ),
       )
       .when(!computer && (!me || peers.length === 0), (el) =>
@@ -1978,7 +1977,7 @@ export default class Chats extends View {
           .child(
             inspected
               ? U.inspector(this, t, font, KIT, inspected, inspectedThread, live)
-              : this.renderMessages(t, font, openRow.me, openRow.peer, live),
+              : this.renderMessages(t, font, openRow.me, openRow.peer),
           ),
       )
       .child(U.footer(t, font, KIT, hints, note));

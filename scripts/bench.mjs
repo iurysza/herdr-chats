@@ -184,13 +184,9 @@ function runBench(B, A, D, minMs) {
 }
 `;
 
-function asModule(src) {
-  return src;
-}
-
 // ---- Node ---------------------------------------------------------------------------------------
-fs.writeFileSync(path.join(work, "before.mjs"), asModule(beforeSrc));
-fs.writeFileSync(path.join(work, "after.mjs"), asModule(afterSrc));
+fs.writeFileSync(path.join(work, "before.mjs"), beforeSrc);
+fs.writeFileSync(path.join(work, "after.mjs"), afterSrc);
 const B = await import(pathToFileURL(path.join(work, "before.mjs")).href);
 const A = await import(pathToFileURL(path.join(work, "after.mjs")).href);
 // eslint-disable-next-line no-new-func
@@ -200,7 +196,6 @@ const node = runBench(B, A, DATA, 300);
 const fmt = (res, engine) => {
   const rows = [];
   for (const [k, v] of Object.entries(res)) {
-    if (k === "sizes") continue;
     const speed = v.before && v.after ? `${(v.before / v.after).toFixed(1)}x` : "";
     rows.push(`| ${engine} | ${k} | ${v.before ?? "—"} | ${v.after} | ${speed} |`);
   }

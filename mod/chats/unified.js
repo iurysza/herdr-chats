@@ -9,11 +9,9 @@ import {
   FILTERS,
   SCOPES,
   SCOPE_COMPUTER,
-  annotateMessageBursts,
   boundaryLabel,
   cleanPreviewMemo,
   clipLongMessage,
-  dayBounds,
   formatClock,
   formatRelativeTime,
   mentionBlocks,
@@ -23,7 +21,6 @@ import {
   rawEventFile,
   threadHeaderMeta,
   transportChipLabel,
-  windowMessages,
 } from "./model.js";
 import { badge, blank, chip, count, sectionHead, sectionLabel as groupLabel, segmented } from "./ui/parts.js";
 import { button } from "./ui/button.js";
@@ -58,11 +55,6 @@ export function dayDivider(t, K, day, topSpace = false) {
 }
 
 /** Multi-paragraph structured message body with headings, lists, @mention tinting, and Show full / Collapse. */
-function annotateWindowUncached(messages, limit) {
-  const { visible, hiddenCount } = windowMessages(messages, limit);
-  return { visible, hiddenCount, annotated: annotateMessageBursts(visible, dayBounds(Date.now())) };
-}
-
 export function messageParagraphs(view, t, font, K, text, { selfNames = [], mentionHighlight = false, expandKey = null, mv = null } = {}) {
   const expanded = Boolean(expandKey && view.expandedMsgs?.has(expandKey));
   // `mv` (messageView) carries the clip and blocks already worked out for this message.
@@ -640,12 +632,9 @@ export function threadHeader(view, t, font, K, {
  * expandable long bodies, and clickable wake receipt chips.
  */
 export function remoteStream(view, t, font, K, thread, messages, live) {
-  const { visible, hiddenCount, annotated } = view.annotatedWindow
-    ? view.annotatedWindow(messages, view.msgWindow)
-    : annotateWindowUncached(messages, view.msgWindow);
+  const { visible, hiddenCount, annotated } = view.annotatedWindow(messages, view.msgWindow);
   const selfNames = [thread?.selfName].filter(Boolean);
   const isChannel = thread?.type === "channel";
-  const selectedId = view.selMsgId || visible[visible.length - 1]?.id || null;
   const items = [];
   const msgIndex = new Map();
   const expandKeys = new Map();
@@ -672,14 +661,14 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
   annotated.forEach(({ message: m, day, dayBreak, sameAsPrev }, i) => {
     if (dayBreak) items.push(dayDivider(t, K, day, i > 0));
 
-    const selected = Boolean(view.selMsgId) && m.id === selectedId;
+    const selected = Boolean(view.selMsgId) && m.id === view.selMsgId;
     const outbound = Boolean(m.outbound);
     const rightSide = !isChannel && outbound;
     const name = m.fromName || (outbound ? thread?.selfName : null) || m.from || "unknown";
     const mv = messageView(m);
     const parsed = mv.parsed;
     const bodyText = mv.bodyText;
-    const headerStrip = structuredHeaderStrip(t, font, K, parsed, name);
+    const headerStrip = structuredHeaderStrip(t, font, K, parsed);
     const expandKey = `${thread?.id || "remote"}:${m.id || i}`;
     if (mv.clip.truncated) expandKeys.set(m.id, expandKey);
     const via = m.via
