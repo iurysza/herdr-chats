@@ -200,6 +200,7 @@ function buildView(opts = {}) {
   v.index = idx;
   v.indexGen = 1;
   v.lastRawIdx = "seeded";
+  v.loadedOnce = true;
   v.lastAgent = "t1";
   v.kbFocus = true;
   v.listFocus.focus();

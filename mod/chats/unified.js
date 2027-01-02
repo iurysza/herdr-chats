@@ -169,6 +169,8 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
                   font,
                   div()
                     .flex_none()
+                    .min_w(22)
+                    .text_right()
                     .text_size(TEXT.body)
                     .line_height("19px")
                     .text_color(t.dim)
@@ -190,6 +192,7 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
     .when(clipped.truncated && Boolean(expandKey), (el) => {
       const expandEl = h_flex()
         .id(toggleId)
+        .min_w(160)
         .cursor_pointer()
         .role("button")
         .accessibility_label(expanded ? "Show less of this message" : "Show the whole message")
@@ -328,7 +331,7 @@ export function sectionLabel(t, K, id, label, countText = null, { first = false,
     .w_full()
     .rounded(RADIUS.md)
     .mt(first ? 4 : 10)
-    .when(Boolean(countText), (x) => x.child(count(t, countText)));
+    .when(Boolean(countText), (x) => x.child(count(t, countText).min_w(20).text_right()));
   if (!onClick || !view) return el;
   const ariaLabel = open === null ? label : `${label}, ${open ? "expanded" : "collapsed"}`;
   return K.stop(view, t, secId, el, RADIUS.md, { label: ariaLabel, act: (cx) => onClick(cx) });
@@ -384,7 +387,7 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
             )
             .child(div().flex_1().min_w(4))
             .when(Boolean(relTime), (x) =>
-              x.child(K.withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(relTime))),
+              x.child(K.withMono(font, div().flex_none().min_w(32).text_right().text_size(TEXT.label).text_color(t.dim).child(relTime))),
             ),
         )
         .child(
@@ -465,7 +468,7 @@ export function computerEmpty(t, K) {
 }
 
 /** A 24px header button. Its press still reaches the root, which takes the keyboard. */
-function headerIconBtn(view, t, K, { id, icon, label, active = false, onClick }) {
+function headerIconBtn(view, t, K, { id, icon, label, active = false, disabled = false, onClick }) {
   const act = (cx) => {
     view.hot = null;
     onClick(cx);
@@ -474,14 +477,118 @@ function headerIconBtn(view, t, K, { id, icon, label, active = false, onClick })
     icon: `${K.MOD}/icons/${icon}.svg`,
     label,
     on: active,
+    disabled,
     color: active ? t.accent : undefined,
-    hot: view.hot === id,
+    hot: !disabled && view.hot === id,
   })
-    .cursor_pointer()
     .tooltip(label)
-    .on_hover((on, cx) => view.setHot(id, on, cx))
-    .on_click((_e, cx) => act(cx));
-  return K.stop(view, t, id, el, RADIUS.lg, { act });
+    .when(!disabled, (x) =>
+      x
+        .cursor_pointer()
+        .on_hover((on, cx) => view.setHot(id, on, cx))
+        .on_click((_e, cx) => act(cx)),
+    );
+  return disabled ? el : K.stop(view, t, id, el, RADIUS.lg, { act });
+}
+
+/** Geometry-matched loading skeleton for the list view (same container padding, section header, and 56px rows). */
+export function listSkeleton(t, K) {
+  const fill = K.alpha(t.foreground, "0d");
+  const soft = K.alpha(t.foreground, "08");
+  const widths = [
+    [112, 210],
+    [96, 176],
+    [128, 194],
+  ];
+  return v_flex()
+    .id("chats-list-skeleton")
+    .flex_1()
+    .min_h(0)
+    .w_full()
+    .px(8)
+    .pt(4)
+    .pb(10)
+    .gap(2)
+    .child(
+      h_flex()
+        .h(ROW.md)
+        .w_full()
+        .px(8)
+        .mt(4)
+        .items_center()
+        .justify_between()
+        .child(div().w(72).h(10).rounded(RADIUS.sm).bg(fill))
+        .child(div().w(16).h(10).rounded(RADIUS.sm).bg(soft)),
+    )
+    .children(
+      widths.map(([titleW, bodyW], i) =>
+        h_flex()
+          .id(`chats-skel-row-${i}`)
+          .w_full()
+          .flex_none()
+          .px(8)
+          .py(8)
+          .gap(10)
+          .items_center()
+          .rounded(RADIUS.lg)
+          .border_1()
+          .border_color(CLEAR)
+          .child(div().size(ROW.md).flex_none().rounded(RADIUS.lg).bg(fill))
+          .child(
+            v_flex()
+              .flex_1()
+              .min_w(0)
+              .gap(5)
+              .child(
+                h_flex()
+                  .w_full()
+                  .items_center()
+                  .justify_between()
+                  .child(div().w(titleW).h(13).rounded(RADIUS.sm).bg(fill))
+                  .child(div().w(24).h(10).rounded(RADIUS.sm).bg(soft)),
+              )
+              .child(div().w(bodyW).max_w_full().h(11).rounded(RADIUS.sm).bg(soft)),
+          ),
+      ),
+    );
+}
+
+/** Geometry-matched loading skeleton for a cold thread open (same padding and bubble rhythm). */
+export function threadSkeleton(t, K) {
+  const fill = K.alpha(t.foreground, "0d");
+  const soft = K.alpha(t.foreground, "08");
+  const rows = [
+    { right: false, w: 220, h: 46 },
+    { right: true, w: 184, h: 42 },
+    { right: false, w: 256, h: 54 },
+  ];
+  return v_flex()
+    .id("chats-thread-skeleton")
+    .flex_1()
+    .min_h(0)
+    .w_full()
+    .px(12)
+    .py(10)
+    .children(
+      rows.map((r, i) => {
+        const col = v_flex()
+          .min_w(0)
+          .max_w(640)
+          .gap(4)
+          .when(r.right, (el) => el.items_end())
+          .when(!r.right, (el) => el.items_start())
+          .child(div().w(88).h(11).rounded(RADIUS.sm).bg(soft))
+          .child(div().w(r.w).max_w_full().h(r.h).rounded(RADIUS.lg).bg(soft));
+        return h_flex()
+          .id(`chats-skel-msg-${i}`)
+          .w_full()
+          .when(i > 0, (el) => el.mt(14))
+          .when(r.right, (el) => el.pl(28).justify_end())
+          .when(!r.right, (el) => el.pr(28).justify_start())
+          .items_start()
+          .child(col);
+      }),
+    );
 }
 
 /** The one header over an open thread: back, who it is with, and what can be done. */
@@ -536,16 +643,15 @@ export function threadHeader(view, t, font, K, {
             }),
           ),
         )
-        .when(hasMessages, (el) =>
-          el.child(
-            headerIconBtn(view, t, K, {
-              id: "chats-hdr-inspect",
-              icon: "info",
-              label: "Message details (i)",
-              active: Boolean(view.inspecting),
-              onClick: (cx) => view.toggleInspector(cx),
-            }),
-          ),
+        .child(
+          headerIconBtn(view, t, K, {
+            id: "chats-hdr-inspect",
+            icon: "info",
+            label: "Message details (i)",
+            active: hasMessages && Boolean(view.inspecting),
+            disabled: !hasMessages,
+            onClick: (cx) => view.toggleInspector(cx),
+          }),
         )
         .when(Boolean(meta.jumpAddress), (el) =>
           el.child(
