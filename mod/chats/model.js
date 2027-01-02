@@ -603,11 +603,11 @@ export function peerSections(peers, liveMe = null) {
   const others = active.filter((p) => !mine.includes(p));
   const split = mine.length > 0 || Boolean(liveMe?.project);
   return [
-    { id: "mine", label: mine.every((p) => p.relation === RELATION_WORKER) ? "WORKERS" : "THIS PROJECT", foldable: true, peers: mine },
+    { id: "mine", label: mine.every((p) => p.relation === RELATION_WORKER) ? "Workers" : "This project", foldable: true, peers: mine },
     split
-      ? { id: "others", label: "OTHER PROJECTS", foldable: true, peers: others }
-      : { id: "active", label: "ACTIVE", foldable: false, peers: others },
-    { id: "closed", label: "CLOSED", foldable: true, peers: exited },
+      ? { id: "others", label: "Other projects", foldable: true, peers: others }
+      : { id: "active", label: "Active", foldable: false, peers: others },
+    { id: "closed", label: "Closed", foldable: true, peers: exited },
   ].filter((s) => s.peers.length > 0);
 }
 

@@ -840,21 +840,21 @@ assert.equal(focusCalls, 1);
   // Newest first within a section; a closed worker is Closed even while its terminal still carries project labels.
   const mixed = sectionsFor("lead", ["lead2", "w1", "gone", "grokbot", "reused", "w2", "chief", "missing"]);
   assert.deepEqual(shape(mixed), [
-    ["WORKERS", ["w1", "w2"]],
-    ["OTHER PROJECTS", ["lead2", "grokbot", "chief"]],
-    ["CLOSED", ["gone", "reused", "missing"]],
+    ["Workers", ["w1", "w2"]],
+    ["Other projects", ["lead2", "grokbot", "chief"]],
+    ["Closed", ["gone", "reused", "missing"]],
   ]);
 
   // Empty sections are left out.
-  assert.deepEqual(shape(sectionsFor("lead", ["w1"])), [["WORKERS", ["w1"]]]);
-  assert.deepEqual(shape(sectionsFor("lead", ["lead2"])), [["OTHER PROJECTS", ["lead2"]]]);
-  assert.deepEqual(shape(sectionsFor("lead", ["gone"])), [["CLOSED", ["gone"]]]);
+  assert.deepEqual(shape(sectionsFor("lead", ["w1"])), [["Workers", ["w1"]]]);
+  assert.deepEqual(shape(sectionsFor("lead", ["lead2"])), [["Other projects", ["lead2"]]]);
+  assert.deepEqual(shape(sectionsFor("lead", ["gone"])), [["Closed", ["gone"]]]);
   assert.deepEqual(U.peerSections([]), []);
   // From a worker, its Lead is not a worker and not another project.
-  assert.deepEqual(shape(sectionsFor("w1", ["lead", "w2", "w3"])), [["THIS PROJECT", ["lead", "w2"]], ["OTHER PROJECTS", ["w3"]]]);
+  assert.deepEqual(shape(sectionsFor("w1", ["lead", "w2", "w3"])), [["This project", ["lead", "w2"]], ["Other projects", ["w3"]]]);
   // No project of its own and no workers: one plain list that does not fold.
   const plain = sectionsFor("loose", ["lead", "chief"]);
-  assert.deepEqual(shape(plain), [["ACTIVE", ["lead", "chief"]]]);
+  assert.deepEqual(shape(plain), [["Active", ["lead", "chief"]]]);
   assert.equal(U.flattenPeerSections(plain, new Set(["active"])).length, 2);
 
   // j/k walk what is drawn: across sections, past folded ones.

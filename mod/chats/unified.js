@@ -1,6 +1,6 @@
-// Unified Quiet Dossier UI for Herdr Chats: scope switcher, Linear/Raycast filter pills,
-// "My Computer" list, unified single-row thread header, structured message cards, wake receipt
-// chips, provenance inspector, and hairline footer.
+// Herdr Chats drawing: scope switcher,
+// "My Computer" list, thread header, remote messages
+// and message details.
 // Drawing only: every rule lives in model.js. `view` is the Chats instance, `K` its shared helpers.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -8,7 +8,6 @@ import {
   DEFAULT_MSG_WINDOW,
   SCOPES,
   annotateMessageBursts,
-  boundaryLabel,
   cleanPreviewMemo,
   clipLongMessage,
   dayBounds,
@@ -20,7 +19,6 @@ import {
   provenanceRows,
   rawEventFile,
   threadHeaderMeta,
-  transportChipLabel,
   windowMessages,
 } from "./model.js";
 import { badge, blank, chip, count, sectionHead, sectionLabel as groupLabel, segmented } from "./ui/parts.js";
@@ -253,9 +251,6 @@ export function rowBadge(t, font, K, row, size = 28, radius = RADIUS.lg) {
   return K.programBadge(t, font, row.peer?.peerProgram || row.me.programKey, row.peer?.peerProgramObj || row.me.program, size, radius);
 }
 
-/** Compact inline wake mark for list rows (`⚡ t204`). */
-const wakeMark = (t, K, label) => badge(t, undefined, label, { color: t.working ?? t.accent, mono: true, icon: `${K.MOD}/icons/zap.svg` });
-
 /** Tinted wake receipt chip tucked beneath a message (`⚡ woke t204 · Shepherd · 20:06`). */
 function wakeReceiptChip(view, t, font, K, w, id, alive) {
   const icon = `${K.MOD}/icons/zap.svg`;
@@ -308,14 +303,9 @@ export function sectionLabel(t, K, id, label, countText = null, { first = false,
 
 function listRow(view, t, font, K, row, cursor, now, indent = false) {
   const active = row.threadId === cursor;
-  const chip = transportChipLabel(row);
   const relTime = formatRelativeTime(row.lastAt, now);
   const prev = cleanPreviewMemo(row.preview);
-  const titleText = indent ? (row.serverName || row.me?.name || row.title) : row.title;
-  const subFallback = [boundaryLabel(row.boundary), row.serverName, row.kind === "channel" && row.memberCount ? `${row.memberCount} seen` : null]
-    .filter(Boolean)
-    .join(" · ");
-
+  const titleText = indent ? (row.serverName || row.me?.name || row.title) : row.kind === "channel" ? row.title.replace(/^#/, "") : row.title;
   return h_flex()
     .id(`chats-urow-${row.threadId}`)
     .w_full()
@@ -325,8 +315,6 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
     .gap(10)
     .items_center()
     .rounded(RADIUS.lg)
-    .border_1()
-    .border_color(active ? K.alpha(t.accent, "40") : CLEAR)
     .bg(active ? t.selected : CLEAR)
     .when(!active, (el) => el.hover((s) => s.bg(K.alpha(t.foreground, "09"))))
     .cursor_pointer()
@@ -335,13 +323,7 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
     .on_click((_e, cx) => view.openThread(row.threadId, cx))
     .child(
       indent
-        ? h_flex()
-            .w(28)
-            .h(28)
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .child(div().w(2).h(16).rounded_full().bg(K.alpha(t.foreground, "1a")))
+        ? div().w(ROW.md).flex_none()
         : rowBadge(t, font, K, row, ROW.md, RADIUS.lg),
     )
     .child(
@@ -360,13 +342,10 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
                 .min_w(0)
                 .truncate()
                 .text_size(TEXT.title)
-                .when(active, (el) => el.font_semibold())
-                .when(!active, (el) => el.font_medium())
+                .font_medium()
                 .text_color(indent ? t.muted : t.foreground)
                 .child(titleText),
             )
-            .when(!indent && Boolean(chip), (el) => el.child(quietChip(t, chip)))
-            .when(indent && Boolean(row.via), (el) => el.child(quietChip(t, row.via, { mono: true })))
             .child(div().flex_1().min_w(4))
             .when(Boolean(relTime), (el) =>
               el.child(K.withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(relTime))),
@@ -385,9 +364,8 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
                 .truncate()
                 .text_size(TEXT.body)
                 .text_color(t.dim)
-                .child(prev.text || subFallback || `${row.count} messages`),
-            )
-            .when(Boolean(row.wake), (el) => el.child(wakeMark(t, K, row.wake.address))),
+                .child(prev.text || `${row.count} ${row.count === 1 ? "message" : "messages"}`),
+            ),
         ),
     );
 }
@@ -404,26 +382,20 @@ export function computerList(view, t, font, K, sections, localOpen) {
   };
 
   if (sections.channels.length) {
-    items.push(sectionLabel(t, K, "channels", "CHANNELS", String(sections.channels.length), { first: !hadSection }));
+    items.push(sectionLabel(t, K, "channels", "Channels", null, { first: !hadSection }));
     hadSection = true;
     for (const row of sections.channels) push(row);
   }
   if (sections.remote.length) {
-    items.push(sectionLabel(t, K, "remote", "REMOTE ACTORS", String(sections.remote.length), { first: !hadSection }));
+    items.push(sectionLabel(t, K, "remote", "Remote", null, { first: !hadSection }));
     hadSection = true;
     for (const group of sections.remote) {
       group.rows.forEach((row, i) => push(row, i > 0));
     }
   }
   if (sections.local.length) {
-    const livePairCount = sections.local.filter((r) => r.me?.live && !r.peer?.exited).length;
-    const localCountText = livePairCount === sections.local.length
-      ? `${sections.local.length} live`
-      : livePairCount > 0
-        ? `${livePairCount} live · ${sections.local.length}`
-        : String(sections.local.length);
     items.push(
-      sectionLabel(t, K, "local", "LOCAL PAIRS", localCountText, {
+      sectionLabel(t, K, "local", "Local", localOpen ? null : String(sections.local.length), {
         first: !hadSection,
         onClick: (cx) => view.toggleLocal(cx),
         open: localOpen,

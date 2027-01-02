@@ -66,7 +66,6 @@ import {
   peersForAgent,
   projectIdentity,
   probePidFromHcInfo,
-  programDisplayLabel,
   remoteRow,
   seenFingerprint,
   threadHeaderMeta,
@@ -1197,14 +1196,8 @@ export default class Chats extends View {
     cx.notify();
   }
 
-  renderPeerRow(t, font, p, now, { inClosed = false } = {}) {
+  renderPeerRow(t, font, p, now) {
     const active = p.threadId === this.peerCursorId;
-    const chipLabel = p.external
-      ? "Bot"
-      : p.exited
-        ? (inClosed ? null : "Closed")
-        : (programDisplayLabel(p.peerProgram) || null);
-    const showAddr = !p.external && Boolean(p.peerAddress) && p.peerAddress !== "human" && p.peerAddress !== p.peerName;
     const prev = cleanPreviewMemo(p.lastPreview);
     const relTime = formatRelativeTime(p.lastAt, now);
     return h_flex()
@@ -1216,8 +1209,6 @@ export default class Chats extends View {
       .gap(10)
       .items_center()
       .rounded(RADIUS.lg)
-      .border_1()
-      .border_color(active ? alpha(t.accent, "40") : "#00000000")
       .bg(active ? t.selected : "#00000000")
       .when(!active, (el) => el.hover((s) => s.bg(alpha(t.foreground, "09"))))
       .cursor_pointer()
@@ -1246,15 +1237,10 @@ export default class Chats extends View {
                   .min_w(0)
                   .truncate()
                   .text_size(TEXT.title)
-                  .when(active, (el) => el.font_semibold())
-                  .when(!active, (el) => el.font_medium())
+                  .font_medium()
                   .text_color(active ? t.foreground : p.exited ? t.muted : t.foreground)
                   .child(p.peerName),
               )
-              .when(showAddr, (el) =>
-                el.child(withMono(font, div().flex_none().text_size(TEXT.micro).text_color(t.dim).child(p.peerAddress))),
-              )
-              .when(Boolean(chipLabel), (el) => el.child(U.quietChip(t, chipLabel)))
               .child(div().flex_1().min_w(4))
               .when(Boolean(relTime), (el) =>
                 el.child(withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(relTime))),
@@ -1287,23 +1273,14 @@ export default class Chats extends View {
 
     if (sections.every((sec) => sec.id === "closed")) {
       items.push(
-        h_flex()
-          .w_full()
-          .px(10)
-          .py(10)
-          .mt(4)
-          .rounded(RADIUS.lg)
-          .bg(alpha(t.foreground, "05"))
-          .border_1()
-          .border_color(alpha(t.foreground, "0d"))
-          .child(div().text_size(TEXT.body).text_color(t.dim).child("No active chats right now")),
+        div().px(8).py(8).text_size(TEXT.body).text_color(t.dim).child("No active chats"),
       );
     }
 
     for (const { id, label, foldable, peers: rows } of sections) {
       const open = !foldable || !this.foldedPeers.has(id);
       items.push(
-        U.sectionLabel(t, KIT, id, label, String(rows.length), {
+        U.sectionLabel(t, KIT, id, label, open ? null : String(rows.length), {
           first: items.length === 0,
           onClick: foldable ? (cx) => this.togglePeerSection(id, cx) : null,
           open: foldable ? open : null,
@@ -1312,7 +1289,7 @@ export default class Chats extends View {
       if (!open) continue;
       for (const p of rows) {
         rowIndex.set(p.threadId, items.length);
-        items.push(this.renderPeerRow(t, font, p, now, { inClosed: id === "closed" }));
+        items.push(this.renderPeerRow(t, font, p, now));
       }
     }
 
@@ -1664,17 +1641,9 @@ export default class Chats extends View {
   }
 
   renderEmpty(t, meName, isShell = false) {
-    const title = isShell
-      ? "No agent running in this tab"
-      : meName
-        ? "No agent chats yet"
-        : "Focus an agent to view its chats";
-    const helper = isShell
-      ? "Chats belong to each agent session. Press s to browse My Computer history."
-      : meName
-        ? `Messages between ${meName} and other agents through hc send appear here.`
-        : "Messages sent or received through hc send appear here as 1:1 threads.";
-    return blank(t, "chats-empty", { icon: `${MOD}/icons/message-square.svg`, title, hint: helper }).flex_1().min_h(0);
+    const title = isShell ? "No agent in this tab" : meName ? "No chats yet" : "No agent selected";
+    const hint = isShell || !meName ? undefined : "Messages this agent sends or gets with hc send appear here.";
+    return blank(t, "chats-empty", { icon: `${MOD}/icons/message-square.svg`, title, hint }).flex_1().min_h(0);
   }
 
   render(cx) {
