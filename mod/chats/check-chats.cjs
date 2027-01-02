@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, defaultScope, otherScope, remoteRow, localRows, groupByActor, computerSections, flattenSections, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, threadHeaderMeta });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, parseChatLink, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, defaultScope, otherScope, remoteRow, localRows, groupByActor, computerSections, flattenSections, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, threadHeaderMeta });`,
 );
 fn(exportsObj);
 
@@ -16,7 +16,6 @@ const {
   addressOfParticipant,
   pidOfParticipant,
   normalizeProgram,
-  isExternalBot,
   botIconFor,
   probePidFromHcInfo,
   participantMatchesLive,
@@ -28,7 +27,6 @@ const {
   dayBounds,
   formatDayFast,
   peersForAgent,
-  chatSummaryForAgent,
   parseChatLink,
   harnessGlyph,
   chordHeld,
@@ -88,7 +86,7 @@ assert.equal(
   false,
 );
 
-// 3. peersForAgent + chatSummaryForAgent with instance-scoped participants.
+// 3. peersForAgent with instance-scoped participants.
 const idx = parseIndex(JSON.stringify({
   version: 1,
   updatedAt: 5000,
@@ -123,9 +121,8 @@ assert.equal(peers[1].peerProgram, "codex"); // frozen stored program, NOT "zsh"
 assert.equal(peers[1].exited, true);
 assert.equal(peers[1].unread, false);
 
-// Focusing the exited shell t23 returns 0 peers and 0 summary.
+// Focusing the exited shell t23 returns 0 peers.
 assert.deepEqual(peersForAgent(idx, "t23", live, {}), []);
-assert.deepEqual(chatSummaryForAgent(idx, "t23", {}, live.get("t23")), { peers: 0, unread: 0, latestThreadId: null });
 
 // Launching a brand-new agent in t12 (new PID 999) sees 0 stale peers!
 const liveRestarted = new Map([
@@ -133,17 +130,11 @@ const liveRestarted = new Map([
   ["t14", live.get("t14")],
 ]);
 assert.deepEqual(peersForAgent(idx, "t12", liveRestarted, {}), []);
-assert.deepEqual(chatSummaryForAgent(idx, "t12", {}, liveRestarted.get("t12")), { peers: 0, unread: 0, latestThreadId: null });
 // Meanwhile t14 still keeps its archived thread with the exited t12@101, frozen as "Lead" (NOT "Fresh Pi").
 const t14Peers = peersForAgent(idx, "t14", liveRestarted, {});
 assert.equal(t14Peers.length, 1);
 assert.equal(t14Peers[0].peerName, "Lead");
 assert.equal(t14Peers[0].exited, true);
-
-const summary = chatSummaryForAgent(idx, "t12", {}, live.get("t12"));
-assert.deepEqual(summary, { peers: 2, unread: 1, latestThreadId: "t12@101--t14@202" });
-const summarySeen = chatSummaryForAgent(idx, "t12", { "t12@101--t14@202": 5000 }, live.get("t12"));
-assert.deepEqual(summarySeen, { peers: 2, unread: 0, latestThreadId: "t12@101--t14@202" });
 
 // 4. parseChatLink handles both custom URL and thread file path.
 assert.deepEqual(parseChatLink({ kind: "url", url: "herdr-chat://t14/t12" }), { threadId: "t12--t14", from: "t14", to: "t12" });
@@ -342,8 +333,7 @@ assert.equal(focusCalls, 1);
 
   // Remote threads are indexed apart and never show up as 1:1 peers.
   assert.equal(idx.remoteThreads.length, 2);
-  assert.deepEqual(idx.channels.map((t) => t.conversationName), ["#lobby"]);
-  assert.deepEqual(idx.dms.map((t) => t.peerName), ["Quill"]);
+  assert.deepEqual(idx.remoteThreads.map((t) => t.conversationName || t.peerName).sort(), ["#lobby", "Quill"]);
   assert.equal(U.isRemoteThread(idx.threads["tt-5f0c1a2b-dm-c2"]), true);
   assert.equal(U.isRemoteThread(idx.threads["t10@100--t11@110"]), false);
   assert.equal(U.isRemoteThreadId("tt-5f0c1a2b-ch-c1"), true);

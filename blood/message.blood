@@ -96,7 +96,7 @@ priv fn scalars(s: str) -> Vec<u32> {
 
 /// Orders IDs as `String.localeCompare` does: punctuation, digits, letters, and lowercase first
 /// only to break a tie. Another order would split a conversation into two threads. Accented
-/// letters sort after `z`, as in the Go writer.
+/// letters sort after `z`, as in `nexus`.
 pub fn compare_ids(a: str, b: str) -> std.Ordering {
     let (x, y) = (scalars(a), scalars(b))
     let n = std.num.min(x.len(), y.len())

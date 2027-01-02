@@ -74,7 +74,7 @@ export function isRemoteThreadId(id) {
 }
 
 export function parseIndex(raw) {
-  const empty = { version: 1, updatedAt: 0, agents: {}, threads: {}, byAddress: new Map(), remoteThreads: [], channels: [], dms: [] };
+  const empty = { version: 1, updatedAt: 0, agents: {}, threads: {}, byAddress: new Map(), remoteThreads: [] };
   if (!raw || typeof raw !== "string") return empty;
   try {
     const parsed = JSON.parse(raw);
@@ -106,8 +106,6 @@ export function parseIndex(raw) {
       threads,
       byAddress,
       remoteThreads,
-      channels: remoteThreads.filter((t) => t.type === "channel"),
-      dms: remoteThreads.filter((t) => t.type === "dm"),
     };
   } catch {
     return empty;
@@ -661,53 +659,18 @@ export function peersForAgent(index, address, liveMap = new Map(), seenMap = {})
   return peers;
 }
 
-export function chatSummaryForAgent(index, address, seenMap = {}, liveMe = null) {
-  if (!index || !address || isHumanParticipant(address)) return { peers: 0, unread: 0, latestThreadId: null };
-  if (liveMe && (liveMe.isShell || !liveMe.isAgent)) return { peers: 0, unread: 0, latestThreadId: null };
-
-  const list = index.byAddress instanceof Map
-    ? (index.byAddress.get(address) || [])
-    : Object.values(index.threads || {}).filter((t) => {
-        if (!t || isRemoteThread(t) || !t.a || !t.b) return false;
-        const aAddr = t.aAddress || addressOfParticipant(t.a);
-        const bAddr = t.bAddress || addressOfParticipant(t.b);
-        return aAddr === address || bAddr === address;
-      });
-
-  let peers = 0;
-  let unread = 0;
-  let latestThreadId = null;
-  let latestAt = -1;
-
-  for (const thread of list) {
-    if (isRemoteThread(thread)) continue;
-    const aAddr = thread.aAddress || addressOfParticipant(thread.a);
-    const bAddr = thread.bAddress || addressOfParticipant(thread.b);
-    if (isHumanParticipant(thread.a, aAddr) || isHumanParticipant(thread.b, bAddr)) continue;
-    const isA = aAddr === address;
-    const myId = isA ? thread.a : thread.b;
-    const peerId = isA ? thread.b : thread.a;
-    const peerAddr = isA ? bAddr : aAddr;
-    if (liveMe && !participantMatchesLive(myId, index.agents?.[myId], liveMe)) continue;
-
-    peers++;
-    const seenAt = Number(seenMap?.[thread.id]) || 0;
-    if (thread.lastAt && (thread.lastFrom === peerId || addressOfParticipant(thread.lastFrom) === peerAddr) && thread.lastAt > seenAt) unread++;
-    if ((thread.lastAt || 0) > latestAt) {
-      latestAt = thread.lastAt || 0;
-      latestThreadId = thread.id;
-    }
-  }
-  return { peers, unread, latestThreadId };
-}
-
 export function parseChatLink(link) {
   if (!link) return null;
   if (link.kind === "url" && typeof link.url === "string") {
     const m = /^herdr-chat:\/\/([^/?#]+)(?:\/([^/?#]+))?/.exec(link.url);
     if (m) {
-      const a = decodeURIComponent(m[1]);
-      const b = m[2] ? decodeURIComponent(m[2]) : null;
+      let a, b;
+      try {
+        a = decodeURIComponent(m[1]);
+        b = m[2] ? decodeURIComponent(m[2]) : null;
+      } catch {
+        return null; // a broken % escape
+      }
       return b
         ? { threadId: pairIdFor(a, b), from: a, to: b }
         : { threadId: a, from: null, to: null };
@@ -730,9 +693,9 @@ export function formatClock(ts) {
 
 export function dayBounds(now = Date.now()) {
   const d = new Date(now);
-  const todayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const yestStart = todayStart - 86_400_000;
-  return { todayStart, yestStart, tomorrowStart: todayStart + 86_400_000 };
+  // Midnights from the calendar: a day is 23 or 25 hours long when the clocks change.
+  const midnight = (offset) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset).getTime();
+  return { todayStart: midnight(0), yestStart: midnight(-1), tomorrowStart: midnight(1) };
 }
 
 export function formatDayFast(ts, bounds) {
@@ -741,10 +704,6 @@ export function formatDayFast(ts, bounds) {
   if (ts >= bounds.yestStart && ts < bounds.todayStart) return "Yesterday";
   const d = new Date(ts);
   return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
-}
-
-export function formatDay(ts, now = Date.now()) {
-  return formatDayFast(ts, dayBounds(now));
 }
 
 export function harnessGlyph(programKey) {
@@ -759,7 +718,7 @@ export function harnessGlyph(programKey) {
   }
   if (k === "proj") return { text: "P", tone: "accent" };
   if (k === "clockwork") return { text: "Cw", tone: "ansi3" };
-  if (k.includes("pi")) return { text: "π", tone: "ansi5" };
+  if (k === "pi") return { text: "π", tone: "ansi5" };
   if (k.includes("claude")) return { text: "C", tone: "blocked" };
   if (k.includes("codex")) return { text: "X", tone: "ansi2" };
   if (k.includes("agy") || k.includes("antigravity") || k.includes("gemini")) return { text: "A", tone: "accent" };

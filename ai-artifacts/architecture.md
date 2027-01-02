@@ -12,9 +12,9 @@ Herdr Chats splits event capture (`bin/hc`, `blood/`, `bin/log-hc.mjs`, `lib/sto
 flowchart TB
   subgraph Capture["Shell capture path"]
     HcShim["bin/hc<br/>POSIX shell wrapper"]
-    Logger["bin/log-hc.mjs<br/>foreground Bun/Node script"]
+    Logger["bin/log-hc<br/>foreground native logger (log-hc.mjs is the fallback)"]
     StoreLib["lib/store.mjs<br/>arg parser, lockfile, JSONL + index.json"]
-    Chat["bin/log-chat.mjs<br/>stdin payload from proj and other tools"]
+    Chat["bin/log-chat.mjs<br/>stdin payload from tools that deliver messages themselves"]
     HcInfo["lib/hc-info.mjs<br/>hc get --json -> endpoint fields"]
     TalkTo["bin/log-talkto.mjs + lib/talkto.mjs<br/>stdin payload from a harness hook"]
     Events["lib/events.mjs<br/>canonical event shape, stable IDs"]
@@ -69,17 +69,17 @@ Concurrent writers serialize `index.json` updates using an atomic `O_CREAT | O_E
 
 ## Native logger
 
-`blood/` is a port of `bin/log-hc.mjs` and the parts of `lib/` it uses. The JS files stay, for the other loggers and as the fallback, so **a change to the store format must be made in both**, and in the Go writer in `nexus` (`internal/adapters/chats_store.go`). `tests/native.test.mjs` fails when the two here drift apart.
+`blood/` is a port of `bin/log-hc.mjs` and the parts of `lib/` it uses. The JS files stay, for the other loggers and as the fallback, so **a change to the store format must be made in both**, and in the writer in `nexus` (`src/app/chats.blood` and `src/domain/chat*.blood`). `tests/native.test.mjs` fails when the two here drift apart.
 
 - `args`, `terminal`, `bot`, `message`, `index`, `text` and `json` are pure. Only `store` writes files, and only `main` reads the environment and runs `hc`.
 - The lock is the existence of `.index.lock`. Do not swap it for `std.sys.Fs.try_lock_path`, which takes an `flock` on a sentinel file that stays: the other writers would read that file as a held lock.
-- It differs from the JS logger on purpose in four ways. It removes the lock only if it still owns it. It fails instead of replacing an `index.json` that exists but cannot be read. It replaces an `agents` or `threads` that is an array, where JS loses new entries. It sorts accented letters after `z` in thread names, as the Go writer does.
+- It differs from the JS logger on purpose in one way: it sorts accented letters after `z` in thread names, as `nexus` does.
 
 ## Instance isolation
 
 Terminal addresses (`t12`, `t14`) survive after an agent exits to `zsh` or a new agent starts in the same pane. To prevent stale chats from bleeding into fresh sessions:
 
-1. `bin/log-hc.mjs` extracts the live foreground agent PID (ignoring the parent shell PID) and builds `<address>@<fgPid>`.
+1. The logger extracts the live foreground agent PID (ignoring the parent shell PID) and builds `<address>@<fgPid>`.
 2. `mod/chats/main.js` probes live foreground PIDs via `hc get --json` (cached 4 seconds per address) and passes them into `peersForAgent()`.
 3. `participantMatchesLive()` rejects a stored participant if the live terminal is a plain shell, has a different foreground PID, runs a different normalized harness, carries a different session ID or has a lower turn counter.
 4. When a peer exits, the surviving agent keeps the thread visible with the peer's frozen stored name and harness, marked `exited: true`. Focusing the exited shell shows zero active peers.

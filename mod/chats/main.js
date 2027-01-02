@@ -33,7 +33,6 @@ import {
   DEFAULT_MSG_WINDOW,
   JUMP_KEY,
   SCOPE_COMPUTER,
-  SCOPE_TERMINAL,
   SEEN_KEY,
   addressOfParticipant,
   annotateMessageBursts,
@@ -80,6 +79,8 @@ const IMAGE_CACHE = "cache/chats";
 const MAX_CACHED_THREADS = 30;
 const MAX_CACHED_IMAGES = 64;
 const READ_LIMIT = 1024 * 1024; // readTextFile's cap
+/** Whether readTextFile's text is at its cap, so it may be cut short. */
+const atReadLimit = (raw) => typeof raw === "string" && raw.length >= READ_LIMIT / 4 && utf8ByteLength(raw) >= READ_LIMIT;
 const sh = (script, args = []) => exec("sh", ["-c", script, "sh", ...args]);
 
 function alpha(hex, a) {
@@ -580,7 +581,7 @@ export default class Chats extends View {
         raw = undefined; // over 1 MiB
       }
       // A file at the 1 MiB read limit may come back cut short: follow it by byte offset instead.
-      if (raw !== undefined && !(typeof raw === "string" && raw.length >= READ_LIMIT / 4 && utf8ByteLength(raw) >= READ_LIMIT)) {
+      if (raw !== undefined && !atReadLimit(raw)) {
         return nextThreadEntry(prev, raw, opts);
       }
       prev = null;
@@ -719,14 +720,27 @@ export default class Chats extends View {
     }
   }
 
+  /** index.json's text, null when there is none, or undefined when it can't be read right now. */
+  async readIndexText() {
+    const file = `${this.storeDir}/index.json`;
+    try {
+      const raw = await readTextFile(file);
+      if (!atReadLimit(raw)) return raw;
+    } catch { /* over the limit, like a cut-short read: fall through */ }
+    // exec takes up to 8 MiB.
+    try {
+      const res = await exec("cat", [file]);
+      return res.code === 0 ? res.stdout : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async reloadIndexOnce(cx, forceThreadRefresh) {
     this.applyFocusAndJump();
-    let rawIdx = null;
-    try {
-      rawIdx = await readTextFile(`${this.storeDir}/index.json`);
-    } catch {
-      rawIdx = null;
-    }
+    // A failed read keeps the index already on screen.
+    const read = await this.readIndexText();
+    const rawIdx = read === undefined ? this.lastRawIdx : read;
     if (this.closed) return;
 
     const idxChanged = rawIdx !== this.lastRawIdx;
@@ -1001,15 +1015,16 @@ export default class Chats extends View {
       ? remoteRow(openThread, seen)
       : (this.currentLocalRows(snap).find((r) => r.threadId === this.openId) || null);
     const peerLanding = defaultPeerLanding(peers);
-    const showPeerList = !computer && peers.length > 0 && (this.showAll !== null ? this.showAll : peerLanding.showList);
-    const activePeer = computer
-      ? (openRow?.kind === "local" ? openRow.peer : null)
-      : showPeerList
-        ? null
-        : (peers.find((p) => p.threadId === this.selectedThreadId) ||
-          (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
-          (peerLanding.threadId ? peers.find((p) => p.threadId === peerLanding.threadId) : null) ||
-          null);
+    const wantsList = this.showAll !== null ? this.showAll : peerLanding.showList;
+    const pickedPeer = computer || wantsList
+      ? null
+      : (peers.find((p) => p.threadId === this.selectedThreadId) ||
+        (this.jumpPeerAddress ? peers.find((p) => p.peerAddress === this.jumpPeerAddress) : null) ||
+        (peerLanding.threadId ? peers.find((p) => p.threadId === peerLanding.threadId) : null) ||
+        null);
+    // A link can name a thread of an earlier agent in this terminal: with no such peer, show the list.
+    const showPeerList = !computer && peers.length > 0 && !pickedPeer;
+    const activePeer = computer ? (openRow?.kind === "local" ? openRow.peer : null) : pickedPeer;
     const shownThreadId = computer ? (openRow ? this.openId : null) : (activePeer?.threadId ?? null);
     return { live, seen, peers, scope, computer, sections, openThread, openRow, showPeerList, activePeer, shownThreadId };
   }
@@ -1390,7 +1405,7 @@ export default class Chats extends View {
       .child(div().min_w(0).truncate().text_size(TEXT.body).font_medium().text_color(t.foreground).child(att.name || "attachment"));
   }
 
-  renderMessages(t, font, me, peer, live) {
+  renderMessages(t, font, me, peer) {
     const { visible, hiddenCount, annotated } = this.annotatedWindow(this.messages, this.msgWindow);
     const items = [];
     const msgIndex = new Map();
@@ -1440,7 +1455,7 @@ export default class Chats extends View {
       const parsed = mv ? mv.parsed : null;
       const bodyText = mv ? mv.bodyText : (m.text || "");
       const headerStrip = parsed ? U.structuredHeaderStrip(t, parsed) : null;
-      const expandKey = `${peer.threadId || "local"}:${m.id || i}:${i}`;
+      const expandKey = `${peer.threadId || "local"}:${m.id || i}`;
       if (mv && mv.clip.truncated) expandKeys.set(m.id, expandKey);
 
       const metaRow = sameAsPrev ? null : U.messageMeta(t, senderName, m.ts);
@@ -1530,7 +1545,7 @@ export default class Chats extends View {
       ? { live: { live: new Map(), key: "" }, seen: { seen: {}, key: "" } }
       : { live: this.liveSnapshot(), seen: this.seenSnapshot() };
     const shown = this.shownView(snap);
-    const { live, seen, scope, computer, sections, openThread, showPeerList, activePeer, shownThreadId } = shown;
+    const { live, scope, computer, sections, openThread, showPeerList, activePeer, shownThreadId } = shown;
     const myLive = this.lastAgent ? live.get(this.lastAgent) : null;
     if (!checking() && this.lastAgent && myLive?.isAgent) {
       this.probeFgPid(this.lastAgent, cx, false);
@@ -1685,7 +1700,7 @@ export default class Chats extends View {
           .child(
             inspected
               ? U.inspector(this, t, font, KIT, inspected, inspectedThread, live)
-              : this.renderMessages(t, font, me, activePeer, live),
+              : this.renderMessages(t, font, me, activePeer),
           ),
       )
       .when(!computer && (!me || peers.length === 0), (el) =>
@@ -1737,7 +1752,7 @@ export default class Chats extends View {
           .child(
             inspected
               ? U.inspector(this, t, font, KIT, inspected, inspectedThread, live)
-              : this.renderMessages(t, font, openRow.me, openRow.peer, live),
+              : this.renderMessages(t, font, openRow.me, openRow.peer),
           ),
       );
   }

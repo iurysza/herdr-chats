@@ -1,4 +1,4 @@
-/// Writes to the store directory that `lib/store.mjs` and the Go writer in `nexus` also write:
+/// Writes to the store directory that `lib/store.mjs` and `src/app/chats.blood` in `nexus` also write:
 ///
 ///     threads/<pair>.jsonl    messages between two participants
 ///     events/<UTC day>.jsonl  log of every transport
