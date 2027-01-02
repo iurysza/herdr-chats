@@ -250,7 +250,7 @@ export function rowBadge(t, font, K, row, size = 28, radius = RADIUS.lg) {
   if (row.kind === "channel") return channelBadge(t, K, size, radius);
   if (row.kind === "dm") return actorBadge(t, font, K, row.title, size, radius);
   if (row.external) return K.programBadge(t, font, row.peer.peerProgram, row.peer.peerProgramObj, size, radius);
-  return K.programBadge(t, font, row.peer?.peerProgram || row.me.programKey, row.peer?.peerProgramObj || row.me.program, size, radius);
+  return K.programBadge(t, font, row.peer?.peerProgram || row.me.programKey, row.peer?.peerProgram ? row.peer.peerProgramObj : row.me.program, size, radius);
 }
 
 /** Which terminal a message woke, under it; a press goes there while it is live. */
