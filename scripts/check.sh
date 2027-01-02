@@ -36,4 +36,12 @@ else
   done
 fi
 
+if [ -x "$repo/node_modules/.bin/oxlint" ]; then
+  (cd "$repo" && "$repo/node_modules/.bin/oxlint") || fail=1
+elif command -v oxlint >/dev/null 2>&1; then
+  (cd "$repo" && oxlint) || fail=1
+else
+  echo "skip oxlint (not installed; run npm install)"
+fi
+
 [ "$fail" = 0 ] && echo "all Chats checks passed" || { echo "Chats checks FAILED"; exit 1; }

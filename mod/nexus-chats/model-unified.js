@@ -300,8 +300,7 @@ export function provenanceRows(message, thread, index = null) {
     { label: "to", value: joinDot(message.toName, message.toProgram, message.to) || "—", terminal: toBot ? null : (message.toAddress || null) },
     ...(index?.agents?.[message.from]?.sessionId ? [{ label: "session", value: index.agents[message.from].sessionId }] : []),
     ...[["project", meta.project], ["task", meta.taskId], ["card", meta.cardId], ["channel", meta.channel]]
-      .filter(([, value]) => value)
-      .map(([label, value]) => ({ label, value: String(value) })),
+      .flatMap(([label, value]) => (value ? [{ label, value: String(value) }] : [])),
     { label: "event", value: message.id ? localEventId(transport, String(message.id)) : "—" },
   ];
 }

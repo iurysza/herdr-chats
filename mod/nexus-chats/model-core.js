@@ -293,7 +293,10 @@ export function feedThread(state, entries) {
       ...matching,
       ...(entry.attachment ? [entry.attachment] : []),
     ];
-    const seenPaths = new Set(explicit.map((a) => a?.path).filter(Boolean));
+    const seenPaths = new Set();
+    for (const a of explicit) {
+      if (a?.path) seenPaths.add(a.path);
+    }
     const inlineImgs = extractInlineImages(entry.text, state.homeDir).filter((a) => !seenPaths.has(a.path));
     state.out.push({
       ...entry,

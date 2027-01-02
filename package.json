@@ -1,0 +1,13 @@
+{
+  "name": "nexus-chats",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "oxlint",
+    "check": "sh scripts/check.sh"
+  },
+  "devDependencies": {
+    "@oxlint/plugins": "1.100.0",
+    "oxlint": "1.100.0"
+  }
+}
