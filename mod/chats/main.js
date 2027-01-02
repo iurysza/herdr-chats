@@ -936,7 +936,12 @@ export default class Chats extends View {
     this.localOpen = !this.localOpen;
     if (!this.localOpen && this.kbFocus) {
       const cur = this.onStop?.();
-      if (cur && cur.startsWith("chats-urow-")) this.focusStop?.("chats-section-local", cx);
+      if (cur && cur.startsWith("chats-urow-")) {
+        const threadId = cur.slice("chats-urow-".length);
+        if (this.currentSections().local.some((r) => r.threadId === threadId)) {
+          this.focusStop?.("chats-section-local", cx);
+        }
+      }
     }
     cx.notify();
   }
@@ -947,7 +952,13 @@ export default class Chats extends View {
       this.foldedPeers.add(id);
       if (this.kbFocus) {
         const cur = this.onStop?.();
-        if (cur && cur.startsWith("chats-row-")) this.focusStop?.(`chats-section-${id}`, cx);
+        if (cur && cur.startsWith("chats-row-")) {
+          const threadId = cur.slice("chats-row-".length);
+          const sec = this.peerSections(this.currentPeers()).find((s) => s.id === id);
+          if (sec?.peers?.some((p) => p.threadId === threadId)) {
+            this.focusStop?.(`chats-section-${id}`, cx);
+          }
+        }
       }
     }
     cx.notify();
@@ -1188,9 +1199,7 @@ export default class Chats extends View {
         const pick = peers.find((p) => p.threadId === this.peerCursorId) || this.visiblePeers(peers)[0] || peers[0];
         if (pick) this.selectThread(pick.threadId, cx);
       } else {
-        this.showAll = true;
-        this.inspecting = false;
-        cx.notify();
+        this.backToPeerList(cx);
       }
     } else if (c === "scope") {
       this.setScope(otherScope(this.currentScope()), cx);
@@ -1271,9 +1280,7 @@ export default class Chats extends View {
     }
     if (k === "a" && computer) return;
     if (k === "a") {
-      this.showAll = true;
-      this.inspecting = false;
-      cx.notify();
+      this.backToPeerList(cx);
       cx.stop_propagation();
     } else if (k === "p" && activePeer && !activePeer.exited && !activePeer.external && activePeer.peerAddress !== "human") {
       run("terminal.peek", { terminal: activePeer.peerAddress });
@@ -1855,7 +1862,7 @@ export default class Chats extends View {
     const overlay = Boolean(props()?.overlay);
     this.stopScrollIndex = new Map();
     beginStops(this);
-    if (this.panelFocused !== this.lastPanelFocused) {
+    if (this.panelFocused != null && this.panelFocused !== this.lastPanelFocused) {
       this.lastPanelFocused = this.panelFocused;
       this.kbFocus = true;
     }

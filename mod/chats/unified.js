@@ -317,6 +317,7 @@ export function scopeBar(view, t, font, K, scope, focusName) {
               view.focusStop?.(`chats-scope-${s.key}`, cx);
             },
             keyDown: (e, cx) => {
+              if (e.modifiers?.platform || e.modifiers?.control || e.modifiers?.alt) return false;
               const k = String(e.key || "").toLowerCase();
               if (k !== "left" && k !== "right") return false;
               const next = SCOPES.find((x) => x.id !== s.key)?.id;

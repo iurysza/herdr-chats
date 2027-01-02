@@ -415,3 +415,102 @@ test("Thread header, Show earlier, messages, expand chips, attachments, wake rec
   v.closeThread(cx);
   assert.equal(onStop(v), "chats-urow-tt-deadbeef-ch-c1");
 });
+
+test("Scope tabs ignore Cmd/Ctrl/Alt+Left/Right chords so app shortcuts are not swallowed", () => {
+  const { v, cx } = buildView();
+  v.showAll = true;
+  v.scope = "terminal";
+  let tree = v.render(cx);
+  focusStop(v, "chats-scope-terminal", cx);
+  tree = v.render(cx);
+  const termTab = findById(tree, "chats-scope-terminal");
+  const stoppedBefore = cx.stopped;
+
+  for (const modifiers of [{ platform: true }, { control: true }, { alt: true }]) {
+    for (const key of ["left", "right"]) {
+      termTab.handlers.on_key_down({ key, modifiers }, cx);
+      assert.equal(v.scope, "terminal", `${JSON.stringify(modifiers)}+${key} must not switch scope`);
+      assert.equal(cx.stopped, stoppedBefore, `${JSON.stringify(modifiers)}+${key} must not stop propagation`);
+      assert.equal(onStop(v), "chats-scope-terminal");
+    }
+  }
+
+  // Bare Right arrow still switches scope and stops propagation.
+  termTab.handlers.on_key_down({ key: "right", modifiers: {} }, cx);
+  assert.equal(v.scope, "computer");
+  assert.equal(cx.stopped, stoppedBefore + 1);
+  assert.equal(onStop(v), "chats-scope-computer");
+});
+
+test("Returning to peer list via 'a' or onCommand('all') restores focus to peer row", () => {
+  const { v, cx, now } = buildView();
+  const seedThread = () => {
+    v.scope = "terminal";
+    v.selectedThreadId = "t1--t2";
+    v.loadedThreadId = "t1--t2";
+    v.showAll = false;
+    v.messages = [{ id: "m-1", ts: now - 1000, observedAt: now - 1000, from: "t2", to: "t1", fromAddress: "t2", toAddress: "t1", kind: "message", text: "Hi", attachments: [] }];
+    v.render(cx);
+    focusStop(v, "chats-hdr-inspect", cx);
+    assert.equal(onStop(v), "chats-hdr-inspect");
+  };
+
+  // Via 'a' key in thread view
+  seedThread();
+  const ui = { scope: "terminal", mode: "peers", showList: false, canBackToPeerList: true, jump: "t2", cursorJump: null };
+  v.onKey({ key: "a", modifiers: {} }, cx, null, ui);
+  assert.equal(v.showAll, true);
+  assert.equal(onStop(v), "chats-row-t1--t2", "'a' must restore focus to originating peer row");
+
+  // Via onCommand('all')
+  seedThread();
+  v.onCommand("all", cx);
+  assert.equal(v.showAll, true);
+  assert.equal(onStop(v), "chats-row-t1--t2", "onCommand('all') must restore focus to originating peer row");
+});
+
+test("Folding a section only moves focus when the focused row belongs to that section", () => {
+  const { v, cx } = buildView();
+
+  // My Computer: focus on CHANNELS row must stay put when folding LOCAL PAIRS
+  v.scope = "computer";
+  v.filter = "all";
+  v.localOpen = true;
+  v.render(cx);
+  focusStop(v, "chats-urow-tt-deadbeef-ch-c1", cx);
+  v.toggleLocal(cx);
+  assert.equal(v.localOpen, false);
+  assert.equal(onStop(v), "chats-urow-tt-deadbeef-ch-c1", "folding LOCAL PAIRS must not steal focus from CHANNELS");
+
+  // This agent: focus on active worker row must stay put when folding CLOSED
+  v.scope = "terminal";
+  v.showAll = true;
+  v.foldedPeers.delete("closed");
+  v.render(cx);
+  focusStop(v, "chats-row-t1--t2", cx);
+  v.togglePeerSection("closed", cx);
+  assert.equal(v.foldedPeers.has("closed"), true);
+  assert.equal(onStop(v), "chats-row-t1--t2", "folding CLOSED must not steal focus from active worker row");
+
+  // This agent: focus on a CLOSED peer row moves to chats-section-closed when folding CLOSED
+  v.foldedPeers.delete("closed");
+  v.render(cx);
+  focusStop(v, "chats-row-t1--t9", cx);
+  v.togglePeerSection("closed", cx);
+  assert.equal(v.foldedPeers.has("closed"), true);
+  assert.equal(onStop(v), "chats-section-closed", "folding CLOSED moves focus from its row to its section toggle");
+});
+
+test("First render in panel mode (keyboard: false) does not flip kbFocus to true while panelFocused is unset", () => {
+  const { v, cx } = buildView({ overlay: false });
+  v.kbFocus = false;
+  v.panelFocused = undefined;
+  v.lastPanelFocused = null;
+
+  v.render(cx);
+  assert.equal(v.kbFocus, false, "first render with panelFocused == null must keep kbFocus false");
+
+  v.panelFocused = 1;
+  v.render(cx);
+  assert.equal(v.kbFocus, true, "subsequent panel focus request flips kbFocus to true");
+});
