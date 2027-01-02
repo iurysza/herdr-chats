@@ -262,6 +262,7 @@ export default class Chats extends View {
 
     this.index = parseIndex(null);
     this.lastRawIdx = null;
+    this.loadedOnce = false;
     this.fgPids = new Map(); // address -> live foreground agent pid (or null when shell)
     this.fgPidCheckedAt = new Map();
     this.probingPids = new Set();
@@ -764,6 +765,8 @@ export default class Chats extends View {
     }
     if (this.closed) return;
 
+    const firstLoad = !this.loadedOnce;
+    this.loadedOnce = true;
     const idxChanged = rawIdx !== this.lastRawIdx;
     if (idxChanged) {
       this.lastRawIdx = rawIdx;
@@ -779,12 +782,12 @@ export default class Chats extends View {
         this.selectedThreadId = this.openId;
         if (idxChanged || switched || forceThreadRefresh) await this.refreshThreadFromDisk(this.openId, cx);
       }
-      if (idxChanged) cx.notify();
+      if (idxChanged || firstLoad) cx.notify();
       return;
     }
 
     if (peers.length === 0) {
-      if (this.selectedThreadId !== null || this.messages.length > 0) {
+      if (firstLoad || this.selectedThreadId !== null || this.messages.length > 0) {
         this.selectedThreadId = null;
         this.messages = [];
         this.loadedThreadId = null;
@@ -796,7 +799,7 @@ export default class Chats extends View {
     const landing = defaultPeerLanding(peers);
     const showList = this.showAll !== null ? this.showAll : landing.showList;
     if (showList && !this.jumpPeerAddress) {
-      if (idxChanged) cx.notify();
+      if (idxChanged || firstLoad) cx.notify();
       return;
     }
 
@@ -1784,6 +1787,9 @@ export default class Chats extends View {
     this.ensureLoaded(shownThreadId, cx);
     const loaded = Boolean(shownThreadId) && this.loadedThreadId === shownThreadId;
     const messages = loaded ? this.messages : [];
+    const initialLoading = !checking() && !this.loadedOnce && !shownThreadId;
+    const loadingThread = !checking() && Boolean(shownThreadId) && this.loadingThreadId === shownThreadId && messages.length === 0;
+    const effectiveScope = initialLoading ? (this.scope ?? (me && !me.isShell ? SCOPE_TERMINAL : SCOPE_COMPUTER)) : scope;
 
     const jumpAddr = remoteOpen ? threadJumpAddress(openThread, messages) : null;
     const jump = jumpAddr ? { address: jumpAddr, live: live.has(jumpAddr) } : null;
@@ -1826,7 +1832,9 @@ export default class Chats extends View {
 
     let hints;
     let note = null;
-    if (inspected) {
+    if (initialLoading) {
+      hints = [["↑↓", "move"], ["↵", "open"], ["s", "scope"]];
+    } else if (inspected) {
       hints = [["i", "close"], ["esc", "back"]];
     } else if (mode === "list") {
       hints = [["↑↓", "move"], ["↵", "open"], ["f", "filter"], ["s", "scope"]];
@@ -1836,7 +1844,7 @@ export default class Chats extends View {
       const anyExpandable = this.anyExpandable(this.annotatedWindow(messages, this.msgWindow).visible);
       hints = [
         ...(anyExpandable ? [["↵", "expand"]] : []),
-        ...(messages.length > 0 ? [["i", "inspect"]] : []),
+        ["i", "inspect"],
         ...(headerMeta?.jumpAddress ? [["⌘↵", headerMeta.jumpAddress]] : []),
         ["esc", computer || canBackToPeerList ? "back" : "terminal"],
       ];
@@ -1875,13 +1883,20 @@ export default class Chats extends View {
       )
       // Scope bar is rendered ONLY in List / Empty views — never stacked on top of an open thread.
       .when(!inThread, (el) =>
-        el.child(U.scopeBar(this, t, font, KIT, scope, me && !me.isShell ? me.name : null)),
+        el.child(U.scopeBar(this, t, font, KIT, effectiveScope, me && !me.isShell ? me.name : null)),
+      )
+      .when(initialLoading, (el) =>
+        el
+          .when(effectiveScope === SCOPE_COMPUTER, (x) =>
+            x.child(U.filterBar(this, t, KIT, { filter: this.filter, counts: {} })),
+          )
+          .child(U.listSkeleton(t, KIT)),
       )
       // This agent: peer list (Active + collapsible Exited) or unified single-header thread view.
-      .when(!computer && Boolean(me && peers.length > 0) && showPeerList, (el) =>
+      .when(!initialLoading && !computer && Boolean(me && peers.length > 0) && showPeerList, (el) =>
         el.child(this.renderAllList(t, font, peers)),
       )
-      .when(!computer && Boolean(me && activePeer) && !showPeerList, (el) =>
+      .when(!initialLoading && !computer && Boolean(me && activePeer) && !showPeerList, (el) =>
         el
           .child(
             U.threadHeader(this, t, font, KIT, {
@@ -1911,21 +1926,23 @@ export default class Chats extends View {
           .child(
             inspected
               ? U.inspector(this, t, font, KIT, inspected, inspectedThread, live)
-              : this.renderMessages(t, font, me, activePeer, live),
+              : loadingThread
+                ? U.threadSkeleton(t, KIT)
+                : this.renderMessages(t, font, me, activePeer, live),
           ),
       )
-      .when(!computer && (!me || peers.length === 0), (el) =>
+      .when(!initialLoading && !computer && (!me || peers.length === 0), (el) =>
         el.child(this.renderEmpty(t, me?.isShell ? null : (me?.name || null), Boolean(me?.isShell))),
       )
       // My Computer: list view.
-      .when(mode === "list", (el) => {
+      .when(!initialLoading && mode === "list", (el) => {
         const any = sections.channels.length + sections.remote.length + sections.local.length > 0;
         return el
           .child(U.filterBar(this, t, KIT, sections))
           .child(any ? U.computerList(this, t, font, KIT, sections, this.localOpen) : U.computerEmpty(t, KIT, this.filter));
       })
       // My Computer: remote TalkTo thread (unified single header).
-      .when(remoteOpen, (el) =>
+      .when(!initialLoading && remoteOpen, (el) =>
         el
           .child(
             U.threadHeader(this, t, font, KIT, {
@@ -1941,11 +1958,13 @@ export default class Chats extends View {
           .child(
             inspected
               ? U.inspector(this, t, font, KIT, inspected, inspectedThread, live)
-              : U.remoteStream(this, t, font, KIT, openThread, messages, live),
+              : loadingThread
+                ? U.threadSkeleton(t, KIT)
+                : U.remoteStream(this, t, font, KIT, openThread, messages, live),
           ),
       )
       // My Computer: local or bot thread (unified single header — no triple bar stack!).
-      .when(localOpen, (el) =>
+      .when(!initialLoading && localOpen, (el) =>
         el
           .child(
             U.threadHeader(this, t, font, KIT, {
@@ -1965,7 +1984,9 @@ export default class Chats extends View {
           .child(
             inspected
               ? U.inspector(this, t, font, KIT, inspected, inspectedThread, live)
-              : this.renderMessages(t, font, openRow.me, openRow.peer, live),
+              : loadingThread
+                ? U.threadSkeleton(t, KIT)
+                : this.renderMessages(t, font, openRow.me, openRow.peer, live),
           ),
       )
       .child(U.footer(t, font, KIT, hints, note));

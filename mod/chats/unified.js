@@ -515,22 +515,129 @@ export function computerEmpty(t, K, filter) {
 }
 
 /** A 24px header button. Its press still reaches the root, which takes the keyboard. */
-function headerIconBtn(view, t, K, { id, icon, label, active = false, text = null, onClick, tooltip = label }) {
+function headerIconBtn(view, t, K, { id, icon, label, active = false, disabled = false, text = null, onClick, tooltip = label }) {
   return button(t, id, {
     icon: `${K.MOD}/icons/${icon}.svg`,
     text: text ?? undefined,
     label,
     on: active,
+    disabled,
     color: active ? t.accent : undefined,
-    hot: view.hot === id,
+    hot: !disabled && view.hot === id,
   })
-    .cursor_pointer()
     .tooltip(tooltip)
-    .on_hover((on, cx) => view.setHot(id, on, cx))
-    .on_click((_e, cx) => {
-      view.hot = null;
-      onClick(cx);
-    });
+    .when(!disabled, (el) =>
+      el
+        .cursor_pointer()
+        .on_hover((on, cx) => view.setHot(id, on, cx))
+        .on_click((_e, cx) => {
+          view.hot = null;
+          onClick(cx);
+        }),
+    );
+}
+
+/** Geometry-matched loading skeleton for the list view (same container padding, section header, and 56px rows). */
+export function listSkeleton(t, K) {
+  const fill = K.alpha(t.foreground, "0d");
+  const soft = K.alpha(t.foreground, "08");
+  const widths = [
+    [112, 210],
+    [96, 176],
+    [128, 194],
+  ];
+  return v_flex()
+    .id("chats-list-skeleton")
+    .flex_1()
+    .min_h(0)
+    .w_full()
+    .px(8)
+    .pt(4)
+    .pb(10)
+    .gap(2)
+    .child(
+      h_flex()
+        .h(ROW.md)
+        .w_full()
+        .px(8)
+        .mt(4)
+        .items_center()
+        .justify_between()
+        .child(div().w(72).h(10).rounded(RADIUS.sm).bg(fill))
+        .child(div().w(16).h(10).rounded(RADIUS.sm).bg(soft)),
+    )
+    .children(
+      widths.map(([titleW, bodyW], i) =>
+        h_flex()
+          .id(`chats-skel-row-${i}`)
+          .w_full()
+          .flex_none()
+          .px(8)
+          .py(8)
+          .gap(10)
+          .items_center()
+          .rounded(RADIUS.lg)
+          .border_1()
+          .border_color(CLEAR)
+          .child(div().size(ROW.md).flex_none().rounded(RADIUS.lg).bg(fill))
+          .child(
+            v_flex()
+              .flex_1()
+              .min_w(0)
+              .gap(5)
+              .child(
+                h_flex()
+                  .w_full()
+                  .items_center()
+                  .justify_between()
+                  .child(div().w(titleW).h(13).rounded(RADIUS.sm).bg(fill))
+                  .child(div().w(24).h(10).rounded(RADIUS.sm).bg(soft)),
+              )
+              .child(div().w(bodyW).max_w_full().h(11).rounded(RADIUS.sm).bg(soft)),
+          ),
+      ),
+    );
+}
+
+/** Geometry-matched loading skeleton for a cold thread open (same padding, 24px avatars, and bubble rhythm). */
+export function threadSkeleton(t, K) {
+  const fill = K.alpha(t.foreground, "0d");
+  const soft = K.alpha(t.foreground, "08");
+  const rows = [
+    { right: false, w: 220, h: 46 },
+    { right: true, w: 184, h: 42 },
+    { right: false, w: 256, h: 54 },
+  ];
+  return v_flex()
+    .id("chats-thread-skeleton")
+    .flex_1()
+    .min_h(0)
+    .w_full()
+    .px(12)
+    .py(10)
+    .children(
+      rows.map((r, i) => {
+        const avatar = div().size(ROW.sm).mt(2).flex_none().rounded(RADIUS.md).bg(fill);
+        const col = v_flex()
+          .min_w(0)
+          .max_w(640)
+          .gap(4)
+          .when(r.right, (el) => el.items_end())
+          .when(!r.right, (el) => el.items_start())
+          .child(div().w(88).h(11).rounded(RADIUS.sm).bg(soft))
+          .child(div().w(r.w).max_w_full().h(r.h).rounded(RADIUS.lg).bg(soft).border_1().border_color(K.alpha(t.foreground, "0d")));
+        return h_flex()
+          .id(`chats-skel-msg-${i}`)
+          .w_full()
+          .when(i > 0, (el) => el.mt(14))
+          .when(r.right, (el) => el.pl(28).justify_end())
+          .when(!r.right, (el) => el.pr(28).justify_start())
+          .gap(10)
+          .items_start()
+          .when(!r.right, (el) => el.child(avatar).child(col))
+          .when(r.right, (el) => el.child(col).child(avatar));
+      }),
+    );
 }
 
 /**
@@ -614,16 +721,15 @@ export function threadHeader(view, t, font, K, {
             }),
           ),
         )
-        .when(hasMessages, (el) =>
-          el.child(
-            headerIconBtn(view, t, K, {
-              id: "chats-hdr-inspect",
-              icon: "info",
-              label: "Provenance inspector (i)",
-              active: Boolean(view.inspecting),
-              onClick: (cx) => view.toggleInspector(cx),
-            }),
-          ),
+        .child(
+          headerIconBtn(view, t, K, {
+            id: "chats-hdr-inspect",
+            icon: "info",
+            label: "Provenance inspector (i)",
+            active: hasMessages && Boolean(view.inspecting),
+            disabled: !hasMessages,
+            onClick: (cx) => view.toggleInspector(cx),
+          }),
         )
         .when(Boolean(meta.jumpAddress), (el) =>
           el.child(
