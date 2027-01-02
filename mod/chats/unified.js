@@ -313,7 +313,10 @@ export function scopeBar(view, t, font, K, scope, focusName) {
     .child(K.keycap("s", t, font));
 }
 
-/** Inline filter chips with counts shown when non-zero. */
+/** Fixed minimum widths per filter chip (wide enough for label + 2-digit tabular count) so live counts never shift neighbors. */
+const FILTER_MIN_W = { all: 48, external: 78, local: 62, woke: 82 };
+
+/** Inline filter chips with counts shown in a reserved tabular slot so clicks and count updates never shift neighbors. */
 export function filterBar(view, t, K, sections) {
   return h_flex()
     .id("chats-filter-bar")
@@ -336,10 +339,13 @@ export function filterBar(view, t, K, sections) {
           view.listFocus.focus();
           view.setFilter(f.id, cx);
         };
+        const minW = FILTER_MIN_W[f.id] || 60;
         return chip(t, `chats-filter-${f.id}`, f.label, pick, { color: active ? t.accent : n ? undefined : t.dim, mono: false })
+          .min_w(minW)
+          .justify_center()
+          .font_medium()
           .accessibility_label(`Filter ${f.label}`)
-          .when(active, (el) => el.font_medium())
-          .when(n > 0, (el) => el.child(count(t, n).when(active, (c) => c.text_color(t.accent))));
+          .when(n > 0, (el) => el.child(count(t, n).min_w(14).text_right().when(active, (c) => c.text_color(t.accent))));
       }),
     );
 }
@@ -352,7 +358,7 @@ export function sectionLabel(t, K, id, label, countText = null, { first = false,
   })
     .w_full()
     .mt(first ? 4 : 10)
-    .when(Boolean(countText), (el) => el.child(count(t, countText)));
+    .when(Boolean(countText), (el) => el.child(count(t, countText).min_w(20).text_right()));
 }
 
 function listRow(view, t, font, K, row, cursor, now, indent = false) {
@@ -409,8 +415,7 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
                 .min_w(0)
                 .truncate()
                 .text_size(TEXT.title)
-                .when(active, (el) => el.font_semibold())
-                .when(!active, (el) => el.font_medium())
+                .font_medium()
                 .text_color(indent ? t.muted : t.foreground)
                 .child(titleText),
             )
@@ -418,7 +423,7 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
             .when(indent && Boolean(row.via), (el) => el.child(quietChip(t, row.via, { mono: true })))
             .child(div().flex_1().min_w(4))
             .when(Boolean(relTime), (el) =>
-              el.child(K.withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(relTime))),
+              el.child(K.withMono(font, div().flex_none().min_w(32).text_right().text_size(TEXT.label).text_color(t.dim).child(relTime))),
             ),
         )
         .child(

@@ -1284,8 +1284,7 @@ export default class Chats extends View {
                   .min_w(0)
                   .truncate()
                   .text_size(TEXT.title)
-                  .when(active, (el) => el.font_semibold())
-                  .when(!active, (el) => el.font_medium())
+                  .font_medium()
                   .text_color(active ? t.foreground : p.exited ? t.muted : t.foreground)
                   .child(p.peerName),
               )
@@ -1295,7 +1294,7 @@ export default class Chats extends View {
               .when(Boolean(chipLabel), (el) => el.child(U.quietChip(t, chipLabel)))
               .child(div().flex_1().min_w(4))
               .when(Boolean(relTime), (el) =>
-                el.child(withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(relTime))),
+                el.child(withMono(font, div().flex_none().min_w(32).text_right().text_size(TEXT.label).text_color(t.dim).child(relTime))),
               ),
           )
           .child(
