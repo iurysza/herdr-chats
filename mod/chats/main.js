@@ -921,13 +921,32 @@ export default class Chats extends View {
     cx.notify();
   }
 
+  focusStop(id, cx) {
+    return focusStop(this, id, cx);
+  }
+
+  onStop() {
+    return onStop(this);
+  }
+
   toggleLocal(cx) {
     this.localOpen = !this.localOpen;
+    if (!this.localOpen && this.kbFocus) {
+      const cur = this.onStop?.();
+      if (cur && cur.startsWith("chats-urow-")) this.focusStop?.("chats-section-local", cx);
+    }
     cx.notify();
   }
 
   togglePeerSection(id, cx) {
-    if (!this.foldedPeers.delete(id)) this.foldedPeers.add(id);
+    const wasFolded = this.foldedPeers.delete(id);
+    if (!wasFolded) {
+      this.foldedPeers.add(id);
+      if (this.kbFocus) {
+        const cur = this.onStop?.();
+        if (cur && cur.startsWith("chats-row-")) this.focusStop?.(`chats-section-${id}`, cx);
+      }
+    }
     cx.notify();
   }
 
@@ -950,6 +969,7 @@ export default class Chats extends View {
     this.peerCursorId = next.threadId;
     const child = this.peerRowIndex.get(next.threadId);
     if (child !== undefined) this.scroll.scroll_to_item(child);
+    this.focusStop?.(`chats-row-${next.threadId}`, cx);
     cx.notify();
   }
 
@@ -975,6 +995,7 @@ export default class Chats extends View {
     this.cursorId = next.threadId;
     const child = this.listRowIndex.get(next.threadId);
     if (child !== undefined) this.listScroll.scroll_to_item(child);
+    this.focusStop?.(`chats-urow-${next.threadId}`, cx);
     cx.notify();
   }
 
@@ -1285,6 +1306,8 @@ export default class Chats extends View {
 
   renderPeerRow(t, font, p, now, { inClosed = false } = {}) {
     const active = p.threadId === this.peerCursorId;
+    const rowId = `chats-row-${p.threadId}`;
+    const rootRing = Boolean(active && this.kbFocus && this.listFocus?.is_focused?.());
     const chipLabel = p.external
       ? "Bot"
       : p.exited
@@ -1293,8 +1316,8 @@ export default class Chats extends View {
     const showAddr = !p.external && Boolean(p.peerAddress) && p.peerAddress !== "human" && p.peerAddress !== p.peerName;
     const prev = cleanPreviewMemo(p.lastPreview);
     const relTime = formatRelativeTime(p.lastAt, now);
-    return h_flex()
-      .id(`chats-row-${p.threadId}`)
+    const row = h_flex()
+      .id(rowId)
       .w_full()
       .flex_none()
       .px(8)
@@ -1309,6 +1332,7 @@ export default class Chats extends View {
       .cursor_pointer()
       .role("button")
       .accessibility_label(`Open chat with ${p.peerName}`)
+      .when(rootRing, (el) => el.aria_active_descendant())
       .on_click((_e, cx) => this.selectThread(p.threadId, cx))
       .child(
         div()
@@ -1363,6 +1387,8 @@ export default class Chats extends View {
               ),
           ),
       );
+    const wrapped = stop(this, t, rowId, row, RADIUS.lg, { act: (cx) => this.selectThread(p.threadId, cx) });
+    return rootRing ? withFocusRing(wrapped, t, RADIUS.lg) : wrapped;
   }
 
   renderAllList(t, font, peers) {
@@ -1388,11 +1414,13 @@ export default class Chats extends View {
 
     for (const { id, label, foldable, peers: rows } of sections) {
       const open = !foldable || !this.foldedPeers.has(id);
+      if (foldable) this.stopScrollIndex.set(`chats-section-${id}`, items.length);
       items.push(
         U.sectionLabel(t, KIT, id, label, String(rows.length), {
           first: items.length === 0,
           onClick: foldable ? (cx) => this.togglePeerSection(id, cx) : null,
           open: foldable ? open : null,
+          view: this,
         }),
       );
       if (!open) continue;
@@ -1928,7 +1956,14 @@ export default class Chats extends View {
             .border_color(t.border)
             .child(div().text_size(TEXT.title).font_semibold().text_color(t.foreground).child("Agent Chat"))
             .child(
-              button(t, "chats-overlay-close", { icon: `${MOD}/icons/x.svg`, label: "Close Agent Chat", act: () => closeOverlay(props().overlay) }),
+              stop(
+                this,
+                t,
+                "chats-overlay-close",
+                button(t, "chats-overlay-close", { icon: `${MOD}/icons/x.svg`, label: "Close Agent Chat", act: () => closeOverlay(props().overlay) }),
+                RADIUS.lg,
+                { act: () => closeOverlay(props().overlay) },
+              ),
             ),
         ),
       )

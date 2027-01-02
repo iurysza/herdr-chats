@@ -296,7 +296,23 @@ export function scopeBar(view, t, font, K, scope, focusName) {
         value: scope,
         pick: (id, cx) => view.setScope(id, cx),
         cellId: (id) => `chats-scope-${id}`,
-        wrap: (cell, s) => cell.cursor_pointer().accessibility_label(`Show ${s.label}`),
+        wrap: (cell, s) =>
+          K.stop(view, t, `chats-scope-${s.key}`, cell.cursor_pointer(), RADIUS.md, {
+            label: `Show ${s.label}`,
+            act: (cx) => {
+              view.setScope(s.key, cx);
+              view.focusStop?.(`chats-scope-${s.key}`, cx);
+            },
+            keyDown: (e, cx) => {
+              const k = String(e.key || "").toLowerCase();
+              if (k !== "left" && k !== "right") return false;
+              const next = SCOPES.find((x) => x.id !== s.key)?.id;
+              if (!next) return false;
+              view.setScope(next, cx);
+              view.focusStop?.(`chats-scope-${next}`, cx);
+              return true;
+            },
+          }),
       }),
     )
     .when(scope !== SCOPE_COMPUTER && Boolean(focusName), (el) =>
@@ -333,30 +349,45 @@ export function filterBar(view, t, K, sections) {
         const n = sections.counts[f.id] || 0;
         // A chip keeps its press to itself, so it takes the keyboard for the list as a press anywhere else in Chats does.
         const pick = (cx) => {
+          view.kbFocus = false;
           view.listFocus.focus();
           view.setFilter(f.id, cx);
         };
-        return chip(t, `chats-filter-${f.id}`, f.label, pick, { color: active ? t.accent : n ? undefined : t.dim, mono: false })
+        const chipEl = chip(t, `chats-filter-${f.id}`, f.label, pick, { color: active ? t.accent : n ? undefined : t.dim, mono: false })
           .accessibility_label(`Filter ${f.label}`)
           .when(active, (el) => el.font_medium())
           .when(n > 0, (el) => el.child(count(t, n).when(active, (c) => c.text_color(t.accent))));
+        return K.stop(view, t, `chats-filter-${f.id}`, chipEl, RADIUS.sm, {
+          selected: active,
+          act: (cx) => {
+            view.setFilter(f.id, cx);
+            view.focusStop?.(`chats-filter-${f.id}`, cx);
+          },
+        });
       }),
     );
 }
 
-export function sectionLabel(t, K, id, label, countText = null, { first = false, onClick = null, open = null } = {}) {
-  return sectionHead(t, `chats-section-${id}`, label, {
+export function sectionLabel(t, K, id, label, countText = null, { first = false, onClick = null, open = null, view = null } = {}) {
+  const secId = `chats-section-${id}`;
+  const el = sectionHead(t, secId, label, {
     px: 8,
     toggle: onClick ?? undefined,
     arrow: open === null ? undefined : `${K.MOD}/icons/${open ? "chevron-down" : "chevron-right"}.svg`,
   })
     .w_full()
+    .rounded(RADIUS.md)
     .mt(first ? 4 : 10)
-    .when(Boolean(countText), (el) => el.child(count(t, countText)));
+    .when(Boolean(countText), (x) => x.child(count(t, countText)));
+  if (!onClick || !view) return el;
+  const ariaLabel = open === null ? label : `${label}, ${open ? "expanded" : "collapsed"}`;
+  return K.stop(view, t, secId, el, RADIUS.md, { label: ariaLabel, act: (cx) => onClick(cx) });
 }
 
 function listRow(view, t, font, K, row, cursor, now, indent = false) {
   const active = row.threadId === cursor;
+  const rowId = `chats-urow-${row.threadId}`;
+  const rootRing = Boolean(active && view.kbFocus && view.listFocus?.is_focused?.());
   const chip = transportChipLabel(row);
   const relTime = formatRelativeTime(row.lastAt, now);
   const prev = cleanPreviewMemo(row.preview);
@@ -365,8 +396,8 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
     .filter(Boolean)
     .join(" · ");
 
-  return h_flex()
-    .id(`chats-urow-${row.threadId}`)
+  const el = h_flex()
+    .id(rowId)
     .w_full()
     .flex_none()
     .px(8)
@@ -377,10 +408,11 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
     .border_1()
     .border_color(active ? K.alpha(t.accent, "40") : CLEAR)
     .bg(active ? t.selected : CLEAR)
-    .when(!active, (el) => el.hover((s) => s.bg(K.alpha(t.foreground, "09"))))
+    .when(!active, (x) => x.hover((s) => s.bg(K.alpha(t.foreground, "09"))))
     .cursor_pointer()
     .role("button")
     .accessibility_label(`Open ${row.title}`)
+    .when(rootRing, (x) => x.aria_active_descendant())
     .on_click((_e, cx) => view.openThread(row.threadId, cx))
     .child(
       indent
@@ -409,16 +441,16 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
                 .min_w(0)
                 .truncate()
                 .text_size(TEXT.title)
-                .when(active, (el) => el.font_semibold())
-                .when(!active, (el) => el.font_medium())
+                .when(active, (x) => x.font_semibold())
+                .when(!active, (x) => x.font_medium())
                 .text_color(indent ? t.muted : t.foreground)
                 .child(titleText),
             )
-            .when(!indent && Boolean(chip), (el) => el.child(quietChip(t, chip)))
-            .when(indent && Boolean(row.via), (el) => el.child(quietChip(t, row.via, { mono: true })))
+            .when(!indent && Boolean(chip), (x) => x.child(quietChip(t, chip)))
+            .when(indent && Boolean(row.via), (x) => x.child(quietChip(t, row.via, { mono: true })))
             .child(div().flex_1().min_w(4))
-            .when(Boolean(relTime), (el) =>
-              el.child(K.withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(relTime))),
+            .when(Boolean(relTime), (x) =>
+              x.child(K.withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(relTime))),
             ),
         )
         .child(
@@ -436,9 +468,11 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
                 .text_color(t.dim)
                 .child(prev.text || subFallback || `${row.count} messages`),
             )
-            .when(Boolean(row.wake), (el) => el.child(wakeMark(t, K, row.wake.address))),
+            .when(Boolean(row.wake), (x) => x.child(wakeMark(t, K, row.wake.address))),
         ),
     );
+  const wrapped = K.stop(view, t, rowId, el, RADIUS.lg, { act: (cx) => view.openThread(row.threadId, cx) });
+  return rootRing ? K.withFocusRing(wrapped, t, RADIUS.lg) : wrapped;
 }
 
 /** The My Computer list. Every row and label is a direct child, so `rowIndex` can drive scroll_to_item. */
@@ -472,11 +506,13 @@ export function computerList(view, t, font, K, sections, localOpen) {
       : livePairCount > 0
         ? `${livePairCount} live · ${sections.local.length}`
         : String(sections.local.length);
+    if (sections.filter !== "local") view.stopScrollIndex?.set("chats-section-local", items.length);
     items.push(
       sectionLabel(t, K, "local", "LOCAL PAIRS", localCountText, {
         first: !hadSection,
         onClick: sections.filter === "local" ? null : (cx) => view.toggleLocal(cx),
         open: sections.filter === "local" ? null : showLocal,
+        view,
       }),
     );
     hadSection = true;
