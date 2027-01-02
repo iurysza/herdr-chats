@@ -1,16 +1,13 @@
-// Unified Quiet Dossier UI for Herdr Chats: scope switcher, Linear/Raycast filter pills,
-// "My Computer" list, unified single-row thread header, structured message cards, wake receipt
-// chips, provenance inspector, and hairline footer.
+// Herdr Chats drawing: scope switcher,
+// "My Computer" list, thread header, remote messages
+// and message details.
 // Drawing only: every rule lives in model.js. `view` is the Chats instance, `K` its shared helpers.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
   DEFAULT_MSG_WINDOW,
-  FILTERS,
   SCOPES,
-  SCOPE_COMPUTER,
   annotateMessageBursts,
-  boundaryLabel,
   cleanPreviewMemo,
   clipLongMessage,
   dayBounds,
@@ -22,39 +19,47 @@ import {
   provenanceRows,
   rawEventFile,
   threadHeaderMeta,
-  transportChipLabel,
   windowMessages,
 } from "./model.js";
-import { badge, blank, chip, count, sectionHead, sectionLabel as groupLabel, segmented } from "./ui/parts.js";
-import { button } from "./ui/button.js";
+import { blank, count, sectionHead, sectionLabel as groupLabel, segmented } from "./ui/parts.js";
+import { GROUP_GAP, button } from "./ui/button.js";
 import { RADIUS, ROW, TEXT } from "./ui/tokens.js";
 
 const CLEAR = "#00000000";
 
-/** Quiet neutral tag for transport / actor / card labels (`TalkTo`, `Bot`, `Pi`). */
-export const quietChip = (t, label, { mono = false } = {}) => badge(t, undefined, label, { ink: t.muted, mono });
-
-/** Quiet topic label rendered above a bubble body when a message carries a structured `[topic]` prefix (no status pills or divider bars). */
-export function structuredHeaderStrip(t, font, K, parsed) {
+/** The topic of a message that carries a `[topic]` prefix, above its body. */
+export function structuredHeaderStrip(t, parsed) {
   if (!parsed?.structured || !parsed.tag) return null;
-  return h_flex()
-    .w_full()
-    .mb(4)
-    .items_center()
-    .child(K.withMono(font, div().text_size(TEXT.label).text_color(t.dim).child(parsed.tag)));
+  return div().w_full().mb(4).truncate().text_size(TEXT.label).text_color(t.dim).child(parsed.tag);
 }
 
-/** Centered Quiet Dossier day divider with hairline rules. */
-export function dayDivider(t, K, day, topSpace = false) {
+/** The day, where it changes. */
+export function dayDivider(t, day, topSpace = false) {
   return h_flex()
     .w_full()
     .when(topSpace, (el) => el.mt(10))
     .my(6)
-    .gap(10)
+    .justify_center()
+    .child(div().text_size(TEXT.label).text_color(t.dim).child(day));
+}
+
+/** A message's fill: outgoing ones are tinted, incoming ones plain; the chosen one is a step stronger. */
+export const messageFill = (t, K, outgoing, selected) =>
+  outgoing ? K.alpha(t.accent, selected ? "30" : "14") : selected ? K.alpha(t.foreground, "12") : CLEAR;
+
+/** Who and when, over the first message of a run from one sender. */
+export function messageMeta(t, name, ts, urgent = false) {
+  const clock = formatClock(ts);
+  return h_flex()
+    .max_w_full()
+    .px(8)
+    .gap(6)
     .items_center()
-    .child(div().h(1).flex_1().bg(K.alpha(t.border, "99")))
-    .child(badge(t, undefined, day))
-    .child(div().h(1).flex_1().bg(K.alpha(t.border, "99")));
+    .text_size(TEXT.label)
+    .text_color(t.dim)
+    .child(div().min_w(0).max_w(190).truncate().font_medium().text_color(t.muted).child(name))
+    .when(urgent, (el) => el.child(div().flex_none().font_medium().text_color(t.blocked ?? t.ansi1 ?? t.muted).child("Urgent")))
+    .when(Boolean(clock), (el) => el.child(div().flex_none().child(clock)));
 }
 
 /** Multi-paragraph structured message body with headings, lists, @mention tinting, and Show full / Collapse. */
@@ -186,9 +191,6 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
   };
 
   const toggleId = expandKey ? `chats-expand-${expandKey.replace(/[^a-zA-Z0-9_-]/g, "_")}` : null;
-  const moreHint = clipped.hiddenLines > 0
-    ? `${clipped.totalLines} ${clipped.totalLines === 1 ? "line" : "lines"}`
-    : `+${clipped.hiddenChars} chars`;
   return v_flex()
     .w_full()
     .gap(10)
@@ -196,15 +198,15 @@ export function messageParagraphs(view, t, font, K, text, { selfNames = [], ment
     .when(clipped.truncated && Boolean(expandKey), (el) =>
       el.child(
         h_flex()
-          .mt(2)
-          .items_center()
-          .child(
-            chip(t, toggleId, expanded ? "Collapse" : `Show full message · ${moreHint}`, (cx) => view.toggleExpandMessage(expandKey, cx), {
-              color: expanded ? undefined : t.accent,
-              mono: false,
-              icon: `${K.MOD}/icons/${expanded ? "chevron-up" : "chevron-down"}.svg`,
-            }).accessibility_label(expanded ? "Collapse message" : `Show full message (${moreHint})`),
-          ),
+          .id(toggleId)
+          .cursor_pointer()
+          .role("button")
+          .accessibility_label(expanded ? "Show less of this message" : "Show the whole message")
+          .text_size(TEXT.body)
+          .text_color(t.accent)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); view.toggleExpandMessage(expandKey, cx); })
+          .child(expanded ? "Show less" : "Show more"),
       ),
     );
 }
@@ -252,39 +254,38 @@ export function rowBadge(t, font, K, row, size = 28, radius = RADIUS.lg) {
   if (row.kind === "channel") return channelBadge(t, K, size, radius);
   if (row.kind === "dm") return actorBadge(t, font, K, row.title, size, radius);
   if (row.external) return K.programBadge(t, font, row.peer.peerProgram, row.peer.peerProgramObj, size, radius);
-  return K.programBadge(t, font, row.peer?.peerProgram || row.me.programKey, row.peer?.peerProgramObj || row.me.program, size, radius);
+  return K.programBadge(t, font, row.peer?.peerProgram || row.me.programKey, row.peer?.peerProgram ? row.peer.peerProgramObj : row.me.program, size, radius);
 }
 
-/** Compact inline wake mark for list rows (`⚡ t204`). */
-const wakeMark = (t, K, label) => badge(t, undefined, label, { color: t.working ?? t.accent, mono: true, icon: `${K.MOD}/icons/zap.svg` });
-
-/** Tinted wake receipt chip tucked beneath a message (`⚡ woke t204 · Shepherd · 20:06`). */
-function wakeReceiptChip(view, t, font, K, w, id, alive) {
-  const icon = `${K.MOD}/icons/zap.svg`;
-  const mark = alive
-    ? chip(t, id, w.label, (cx) => view.jumpTo(w.address, cx), { color: t.working ?? t.accent, icon })
-        .accessibility_label(`Jump to ${w.address}`)
-        .tooltip(`Jump to ${w.address} (⌘↵)`)
-    : badge(t, id, w.label, { size: "md", mono: true, icon });
-  return mark
-    .when(Boolean(w.at), (el) =>
-      el.child(K.withMono(font, div().flex_none().text_size(TEXT.micro).text_color(t.dim).child(formatClock(w.at)))),
+/** Which terminal a message woke, under it; a press goes there while it is live. */
+function wakeReceipt(view, t, w, id, alive) {
+  return div()
+    .id(id)
+    .px(8)
+    .truncate()
+    .text_size(TEXT.label)
+    .text_color(t.dim)
+    .when(alive, (el) =>
+      el
+        .cursor_pointer()
+        .hover((s) => s.text_color(t.foreground))
+        .role("button")
+        .accessibility_label(`Go to ${w.address}`)
+        .tooltip(`Go to ${w.address} (⌘↵)`)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); view.jumpTo(w.address, cx); }),
     )
-    .when(!alive, (el) => el.child(div().text_size(TEXT.micro).text_color(t.dim).child("closed")));
+    .child(`Woke ${w.name || w.address || "a terminal"}`);
 }
 
-/**
- * List-view top bar: segmented switcher (`This agent` | `My Computer`) + focused agent label + `s` keycap.
- * Always has clean `px(12)` + `overflow_hidden()` so narrow/docked widths never clip on the left.
- */
-export function scopeBar(view, t, font, K, scope, focusName) {
+/** List-view top bar: which chats the list shows. */
+export function scopeBar(view, t, scope) {
   return h_flex()
     .id("chats-scope-bar")
     .flex_none()
     .w_full()
-    .h(42)
+    .h(40)
     .px(12)
-    .gap(8)
     .items_center()
     .overflow_hidden()
     .bg(t.chrome)
@@ -296,50 +297,7 @@ export function scopeBar(view, t, font, K, scope, focusName) {
         value: scope,
         pick: (id, cx) => view.setScope(id, cx),
         cellId: (id) => `chats-scope-${id}`,
-        wrap: (cell, s) => cell.cursor_pointer().accessibility_label(`Show ${s.label}`),
-      }),
-    )
-    .when(scope !== SCOPE_COMPUTER && Boolean(focusName), (el) =>
-      el.child(
-        h_flex()
-          .flex_1()
-          .min_w(0)
-          .items_center()
-          .justify_end()
-          .child(div().min_w(0).truncate().text_size(TEXT.body).font_medium().text_color(t.muted).child(focusName)),
-      ),
-    )
-    .when(scope === SCOPE_COMPUTER || !focusName, (el) => el.child(div().flex_1().min_w(0)))
-    .child(K.keycap("s", t, font));
-}
-
-/** Inline filter chips with counts shown when non-zero. */
-export function filterBar(view, t, K, sections) {
-  return h_flex()
-    .id("chats-filter-bar")
-    .flex_none()
-    .w_full()
-    .px(12)
-    .py(8)
-    .gap(6)
-    .items_center()
-    .overflow_x_hidden()
-    .bg(t.background)
-    .border_b_1()
-    .border_color(K.alpha(t.border, "80"))
-    .children(
-      FILTERS.map((f) => {
-        const active = f.id === sections.filter;
-        const n = sections.counts[f.id] || 0;
-        // A chip keeps its press to itself, so it takes the keyboard for the list as a press anywhere else in Chats does.
-        const pick = (cx) => {
-          view.listFocus.focus();
-          view.setFilter(f.id, cx);
-        };
-        return chip(t, `chats-filter-${f.id}`, f.label, pick, { color: active ? t.accent : n ? undefined : t.dim, mono: false })
-          .accessibility_label(`Filter ${f.label}`)
-          .when(active, (el) => el.font_medium())
-          .when(n > 0, (el) => el.child(count(t, n).when(active, (c) => c.text_color(t.accent))));
+        wrap: (cell, s) => cell.cursor_pointer().accessibility_label(`Show ${s.label}`).tooltip(`${s.label} (s)`),
       }),
     );
 }
@@ -357,14 +315,9 @@ export function sectionLabel(t, K, id, label, countText = null, { first = false,
 
 function listRow(view, t, font, K, row, cursor, now, indent = false) {
   const active = row.threadId === cursor;
-  const chip = transportChipLabel(row);
   const relTime = formatRelativeTime(row.lastAt, now);
   const prev = cleanPreviewMemo(row.preview);
-  const titleText = indent ? (row.serverName || row.me?.name || row.title) : row.title;
-  const subFallback = [boundaryLabel(row.boundary), row.serverName, row.kind === "channel" && row.memberCount ? `${row.memberCount} seen` : null]
-    .filter(Boolean)
-    .join(" · ");
-
+  const titleText = indent ? (row.serverName || row.me?.name || row.title) : row.kind === "channel" ? row.title.replace(/^#/, "") : row.title;
   return h_flex()
     .id(`chats-urow-${row.threadId}`)
     .w_full()
@@ -374,8 +327,6 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
     .gap(10)
     .items_center()
     .rounded(RADIUS.lg)
-    .border_1()
-    .border_color(active ? K.alpha(t.accent, "40") : CLEAR)
     .bg(active ? t.selected : CLEAR)
     .when(!active, (el) => el.hover((s) => s.bg(K.alpha(t.foreground, "09"))))
     .cursor_pointer()
@@ -384,13 +335,7 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
     .on_click((_e, cx) => view.openThread(row.threadId, cx))
     .child(
       indent
-        ? h_flex()
-            .w(28)
-            .h(28)
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .child(div().w(2).h(16).rounded_full().bg(K.alpha(t.foreground, "1a")))
+        ? div().w(ROW.md).flex_none()
         : rowBadge(t, font, K, row, ROW.md, RADIUS.lg),
     )
     .child(
@@ -409,13 +354,10 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
                 .min_w(0)
                 .truncate()
                 .text_size(TEXT.title)
-                .when(active, (el) => el.font_semibold())
-                .when(!active, (el) => el.font_medium())
+                .font_medium()
                 .text_color(indent ? t.muted : t.foreground)
                 .child(titleText),
             )
-            .when(!indent && Boolean(chip), (el) => el.child(quietChip(t, chip)))
-            .when(indent && Boolean(row.via), (el) => el.child(quietChip(t, row.via, { mono: true })))
             .child(div().flex_1().min_w(4))
             .when(Boolean(relTime), (el) =>
               el.child(K.withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(relTime))),
@@ -434,9 +376,8 @@ function listRow(view, t, font, K, row, cursor, now, indent = false) {
                 .truncate()
                 .text_size(TEXT.body)
                 .text_color(t.dim)
-                .child(prev.text || subFallback || `${row.count} messages`),
-            )
-            .when(Boolean(row.wake), (el) => el.child(wakeMark(t, K, row.wake.address))),
+                .child(prev.text || `${row.count} ${row.count === 1 ? "message" : "messages"}`),
+            ),
         ),
     );
 }
@@ -453,34 +394,27 @@ export function computerList(view, t, font, K, sections, localOpen) {
   };
 
   if (sections.channels.length) {
-    items.push(sectionLabel(t, K, "channels", "CHANNELS", String(sections.channels.length), { first: !hadSection }));
+    items.push(sectionLabel(t, K, "channels", "Channels", null, { first: !hadSection }));
     hadSection = true;
     for (const row of sections.channels) push(row);
   }
   if (sections.remote.length) {
-    items.push(sectionLabel(t, K, "remote", "REMOTE ACTORS", String(sections.remote.length), { first: !hadSection }));
+    items.push(sectionLabel(t, K, "remote", "Remote", null, { first: !hadSection }));
     hadSection = true;
     for (const group of sections.remote) {
       group.rows.forEach((row, i) => push(row, i > 0));
     }
   }
-  const showLocal = localOpen || sections.filter === "local";
   if (sections.local.length) {
-    const livePairCount = sections.local.filter((r) => r.me?.live && !r.peer?.exited).length;
-    const localCountText = livePairCount === sections.local.length
-      ? `${sections.local.length} live`
-      : livePairCount > 0
-        ? `${livePairCount} live · ${sections.local.length}`
-        : String(sections.local.length);
     items.push(
-      sectionLabel(t, K, "local", "LOCAL PAIRS", localCountText, {
+      sectionLabel(t, K, "local", "Local", localOpen ? null : String(sections.local.length), {
         first: !hadSection,
-        onClick: sections.filter === "local" ? null : (cx) => view.toggleLocal(cx),
-        open: sections.filter === "local" ? null : showLocal,
+        onClick: (cx) => view.toggleLocal(cx),
+        open: localOpen,
       }),
     );
     hadSection = true;
-    if (showLocal) for (const row of sections.local) push(row);
+    if (localOpen) for (const row of sections.local) push(row);
   }
   view.listRowIndex = rowIndex;
 
@@ -498,29 +432,21 @@ export function computerList(view, t, font, K, sections, localOpen) {
     .children(items);
 }
 
-export function computerEmpty(t, K, filter) {
-  const filtered = filter && filter !== "all";
-  return blank(t, "chats-list-empty", {
-    icon: `${K.MOD}/icons/message-square.svg`,
-    title: filtered ? "Nothing matches this filter" : "No conversations yet",
-    hint: filtered
-      ? "Press f to cycle filters, or switch back to All."
-      : "TalkTo messages, bot reports, and live agent chats through hc send will appear here.",
-  }).flex_1().min_h(0);
+export function computerEmpty(t, K) {
+  return blank(t, "chats-list-empty", { icon: `${K.MOD}/icons/message-square.svg`, title: "No chats yet" }).flex_1().min_h(0);
 }
 
 /** A 24px header button. Its press still reaches the root, which takes the keyboard. */
-function headerIconBtn(view, t, K, { id, icon, label, active = false, text = null, onClick, tooltip = label }) {
+function headerIconBtn(view, t, K, { id, icon, label, active = false, onClick }) {
   return button(t, id, {
     icon: `${K.MOD}/icons/${icon}.svg`,
-    text: text ?? undefined,
     label,
     on: active,
     color: active ? t.accent : undefined,
     hot: view.hot === id,
   })
     .cursor_pointer()
-    .tooltip(tooltip)
+    .tooltip(label)
     .on_hover((on, cx) => view.setHot(id, on, cx))
     .on_click((_e, cx) => {
       view.hot = null;
@@ -528,14 +454,10 @@ function headerIconBtn(view, t, K, { id, icon, label, active = false, text = nul
     });
 }
 
-/**
- * ONE unified, compact thread header (~48px) for every open conversation:
- * `< Back` + avatar/icon + bold title & single quiet metadata line + `i` inspector & `⌘↵` jump buttons.
- */
+/** The one header over an open thread: back, who it is with, and what can be done. */
 export function threadHeader(view, t, font, K, {
   mode,
   row = null,
-  thread = null,
   me = null,
   peer = null,
   jump = null,
@@ -544,37 +466,14 @@ export function threadHeader(view, t, font, K, {
   onBack,
   onPeek = null,
 }) {
-  const meta = threadHeaderMeta({ mode, row, thread, me, peer, jump, live });
-  const badge = mode === "remote" && row
-    ? rowBadge(t, font, K, row, ROW.sm, RADIUS.md)
-    : K.programBadge(t, font, peer?.peerProgram || me?.programKey, peer?.peerProgramObj || me?.program, ROW.sm, RADIUS.md);
-
-  const titleEl = meta.pairTitle
-    ? h_flex()
-        .w_full()
-        .min_w(0)
-        .gap(5)
-        .items_center()
-        .child(div().min_w(0).truncate().text_size(TEXT.title).font_medium().text_color(t.muted).child(meta.pairTitle.left))
-        .child(svg(`${K.MOD}/icons/arrow-left-right.svg`).size(11).flex_none().text_color(t.dim))
-        .child(div().min_w(0).truncate().text_size(TEXT.title).font_semibold().text_color(t.foreground).child(meta.pairTitle.right))
-        .when(Boolean(meta.pairTitle.rightAddress), (el) =>
-          el.child(quietChip(t, meta.pairTitle.rightAddress, { mono: true })),
-        )
-    : div()
-        .w_full()
-        .min_w(0)
-        .truncate()
-        .text_size(TEXT.title)
-        .font_semibold()
-        .text_color(t.foreground)
-        .child(meta.title);
+  const meta = threadHeaderMeta({ mode, row, me, peer, jump, live });
+  const closed = Boolean(peer?.exited);
 
   return h_flex()
     .id("chats-thread-header")
     .flex_none()
     .w_full()
-    .h(48)
+    .h(40)
     .px(12)
     .gap(8)
     .items_center()
@@ -583,21 +482,19 @@ export function threadHeader(view, t, font, K, {
     .border_b_1()
     .border_color(t.border)
     .child(headerIconBtn(view, t, K, { id: "chats-thread-back", icon: "chevron-left", label: "Back to chats (Esc)", onClick: onBack }))
-    .child(badge)
     .child(
-      v_flex()
+      h_flex()
         .flex_1()
         .min_w(0)
-        .gap(1)
-        .child(titleEl)
-        .when(Boolean(meta.subtitle), (el) =>
-          el.child(div().w_full().min_w(0).truncate().text_size(TEXT.label).text_color(t.dim).child(meta.subtitle)),
-        ),
+        .gap(8)
+        .items_center()
+        .child(div().min_w(0).truncate().text_size(TEXT.title).font_semibold().text_color(t.foreground).child(meta.title))
+        .when(closed, (el) => el.child(div().flex_none().text_size(TEXT.label).text_color(t.dim).child("Closed"))),
     )
     .child(
       h_flex()
         .flex_none()
-        .gap(5)
+        .gap(GROUP_GAP)
         .items_center()
         .when(meta.canPeek && Boolean(onPeek), (el) =>
           el.child(
@@ -614,7 +511,7 @@ export function threadHeader(view, t, font, K, {
             headerIconBtn(view, t, K, {
               id: "chats-hdr-inspect",
               icon: "info",
-              label: "Provenance inspector (i)",
+              label: "Message details (i)",
               active: Boolean(view.inspecting),
               onClick: (cx) => view.toggleInspector(cx),
             }),
@@ -625,8 +522,7 @@ export function threadHeader(view, t, font, K, {
             headerIconBtn(view, t, K, {
               id: "chats-hdr-jump",
               icon: "terminal",
-              text: "⌘↵",
-              label: `Jump to ${meta.jumpAddress} (⌘↵)`,
+              label: `Go to ${meta.jumpAddress} (⌘↵)`,
               onClick: (cx) => view.jumpTo(meta.jumpAddress, cx),
             }),
           ),
@@ -634,11 +530,7 @@ export function threadHeader(view, t, font, K, {
     );
 }
 
-/**
- * Remote conversation stream (TalkTo channels & DMs) rendered in Quiet Dossier cards:
- * burst-grouped, top-aligned avatars, structured status/tag parsing, @mention highlighting,
- * expandable long bodies, and clickable wake receipt chips.
- */
+/** A TalkTo channel or direct chat: each message, and the terminals it woke. */
 export function remoteStream(view, t, font, K, thread, messages, live) {
   const { visible, hiddenCount, annotated } = view.annotatedWindow
     ? view.annotatedWindow(messages, view.msgWindow)
@@ -659,7 +551,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
         .child(
           button(t, "chats-remote-earlier", {
             variant: "outline",
-            text: `Show ${Math.min(hiddenCount, DEFAULT_MSG_WINDOW)} earlier (${hiddenCount} hidden)`,
+            text: "Show earlier",
             act: (cx) => {
               view.msgWindow += DEFAULT_MSG_WINDOW;
               cx.notify();
@@ -670,7 +562,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
   }
 
   annotated.forEach(({ message: m, day, dayBreak, sameAsPrev }, i) => {
-    if (dayBreak) items.push(dayDivider(t, K, day, i > 0));
+    if (dayBreak) items.push(dayDivider(t, day, i > 0));
 
     const selected = Boolean(view.selMsgId) && m.id === selectedId;
     const outbound = Boolean(m.outbound);
@@ -679,58 +571,19 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     const mv = messageView(m);
     const parsed = mv.parsed;
     const bodyText = mv.bodyText;
-    const headerStrip = structuredHeaderStrip(t, font, K, parsed, name);
+    const headerStrip = structuredHeaderStrip(t, parsed);
     const expandKey = `${thread?.id || "remote"}:${m.id || i}:${i}`;
     if (mv.clip.truncated) expandKeys.set(m.id, expandKey);
-    const via = m.via
-      ? [`via ${m.via.address}`, m.via.name, m.sequence !== null && m.sequence !== undefined ? `seq ${m.sequence}` : null].filter(Boolean).join(" · ")
-      : null;
-
-    const cardBg = outbound ? K.alpha(t.accent, "14") : t.surface;
-    const cardBorder = selected
-      ? K.alpha(t.accent, "88")
-      : outbound
-        ? K.alpha(t.accent, "32")
-        : K.alpha(t.foreground, "14");
-
-    const avatarSlot = sameAsPrev
-      ? div().w(24).h(24).flex_none()
-      : actorBadge(t, font, K, name, ROW.sm, RADIUS.md);
-
-    const metaRow = !sameAsPrev
-      ? h_flex()
-          .w_full()
-          .px(2)
-          .gap(6)
-          .items_center()
-          .when(rightSide, (el) => el.justify_end())
-          .child(
-            div()
-              .max_w(190)
-              .truncate()
-              .text_size(TEXT.body)
-              .font_semibold()
-              .text_color(outbound ? t.accent : t.foreground)
-              .child(name),
-          )
-          .when(Boolean(m.fromAgentType), (x) =>
-            x.child(div().flex_none().text_size(TEXT.label).text_color(t.dim).child(m.fromAgentType)),
-          )
-          .when(Boolean(m.isUrgent), (x) =>
-            x.child(div().flex_none().text_size(TEXT.label).font_medium().text_color(t.blocked ?? t.ansi1 ?? t.muted).child("urgent")),
-          )
-          .child(K.withMono(font, div().flex_none().text_size(TEXT.label).text_color(t.dim).child(formatClock(m.ts))))
-      : null;
+    const cardBg = messageFill(t, K, outbound, selected);
+    const metaRow = sameAsPrev ? null : messageMeta(t, name, m.ts, Boolean(m.isUrgent));
 
     const card = v_flex()
       .id(`chats-rmsg-${i}`)
       .max_w_full()
-      .px(16)
-      .py(13)
+      .px(8)
+      .py(outbound ? 8 : 2)
       .rounded(RADIUS.lg)
       .bg(cardBg)
-      .border_1()
-      .border_color(cardBorder)
       .cursor_pointer()
       .on_click((_e, cx) => view.selectMessage(m.id, cx))
       .when(Boolean(headerStrip), (el) => el.child(headerStrip))
@@ -743,42 +596,11 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
         }),
       )
       .when(Boolean(m.partial), (el) =>
-        el.child(div().mt(6).text_size(TEXT.label).text_color(t.dim).child("First line only · held summary")),
+        el.child(div().mt(6).text_size(TEXT.label).text_color(t.dim).child("First line only")),
       );
 
-    const hasReceipts = m.wakes.length > 0 || m.confirms.length > 0 || Boolean(via);
-    const receiptsCol = hasReceipts
-      ? v_flex()
-          .mt(4)
-          .gap(4)
-          .when(rightSide, (el) => el.items_end())
-          .when(!rightSide, (el) => el.items_start())
-          .when(m.wakes.length > 0, (el) =>
-            el.child(
-              h_flex()
-                .flex_wrap()
-                .gap(5)
-                .when(rightSide, (x) => x.justify_end())
-                .children(
-                  m.wakes.map((w, j) => {
-                    const alive = Boolean(w.address && live.has(w.address));
-                    return wakeReceiptChip(view, t, font, K, w, `chats-wake-${i}-${j}`, alive);
-                  }),
-                ),
-            ),
-          )
-          .when(Boolean(via), (el) =>
-            el.child(K.withMono(font, div().px(2).text_size(TEXT.label).text_color(t.dim).child(via))),
-          )
-          .when(m.confirms.length > 0, (el) =>
-            el.child(
-              K.withMono(
-                font,
-                div().px(2).text_size(TEXT.label).text_color(t.dim).child(`confirmed by ${m.confirms.map((c) => c.name || c.by).join(", ")}`),
-              ),
-            ),
-          )
-      : null;
+    const receipts = m.wakes.map((w, j) =>
+      wakeReceipt(view, t, w, `chats-wake-${i}-${j}`, Boolean(w.address && live.has(w.address))));
 
     const col = v_flex()
       .min_w(0)
@@ -789,21 +611,18 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
       .when(!rightSide, (el) => el.items_start())
       .when(Boolean(metaRow), (el) => el.child(metaRow))
       .child(card)
-      .when(Boolean(receiptsCol), (el) => el.child(receiptsCol));
+      .children(receipts);
 
     msgIndex.set(m.id, items.length);
     items.push(
       h_flex()
         .w_full()
         .when(!sameAsPrev && i > 0 && !dayBreak, (el) => el.mt(14))
-        .when(sameAsPrev, (el) => el.mt(6))
-        .when(!isChannel && rightSide, (el) => el.pl(28).justify_end())
+        .when(sameAsPrev, (el) => el.mt(4))
+        .when(!isChannel && rightSide, (el) => el.pl(36).pr(8).justify_end())
         .when(!isChannel && !rightSide, (el) => el.pr(28).justify_start())
         .when(isChannel, (el) => el.justify_start())
-        .gap(10)
-        .items_start()
-        .when(!rightSide, (el) => el.child(avatarSlot).child(col))
-        .when(rightSide, (el) => el.child(col).child(avatarSlot)),
+        .child(col),
     );
   });
 
@@ -816,14 +635,14 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     .flex_1()
     .min_h(0)
     .w_full()
-    .px(12)
+    .px(4)
     .py(10)
     .overflow_y_scrollbar()
     .track_scroll(view.scroll)
     .children(items);
 }
 
-/** Quiet Dossier Provenance Inspector: crisp label/value card + close `×` button. */
+/** Everything recorded about one message: its ids, its terminals and its text as it was sent. */
 export function inspector(view, t, font, K, message, thread, live) {
   const rows = provenanceRows(message, thread, view.index);
   const file = rawEventFile(view.storeDir, message);
@@ -834,7 +653,7 @@ export function inspector(view, t, font, K, message, thread, live) {
       value: r.value,
       onClick: r.terminal && live.has(r.terminal) ? (_e, cx) => view.jumpTo(r.terminal, cx) : null,
     })),
-    ...(file ? [{ id: "file", label: "raw event", value: file, onClick: () => view.openInFiles(file) }] : []),
+    ...(file ? [{ id: "file", label: "log file", value: file, onClick: () => view.openInFiles(file) }] : []),
   ];
 
   return v_flex()
@@ -843,28 +662,6 @@ export function inspector(view, t, font, K, message, thread, live) {
     .min_h(0)
     .w_full()
     .bg(t.background)
-    .child(
-      h_flex()
-        .flex_none()
-        .w_full()
-        .h(38)
-        .px(12)
-        .gap(8)
-        .items_center()
-        .border_b_1()
-        .border_color(K.alpha(t.border, "99"))
-        .child(svg(`${K.MOD}/icons/info.svg`).size(13).flex_none().text_color(t.accent))
-        .child(div().flex_none().text_size(TEXT.body).font_semibold().text_color(t.foreground).child("Provenance"))
-        .child(
-          K.withMono(
-            font,
-            div().flex_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.dim).child(message.id || ""),
-          ),
-        )
-        .child(
-          headerIconBtn(view, t, K, { id: "chats-prov-close", icon: "x", label: "Close provenance inspector", tooltip: "Close (i / Esc)", onClick: (cx) => view.closeInspector(cx) }),
-        ),
-    )
     .child(
       v_flex()
         .id("chats-prov-scroll")
@@ -877,21 +674,16 @@ export function inspector(view, t, font, K, message, thread, live) {
         .child(
           v_flex()
             .w_full()
-            .rounded(RADIUS.lg)
-            .bg(t.surface)
-            .border_1()
-            .border_color(K.alpha(t.foreground, "14"))
-            .overflow_hidden()
             .children(
-              allRows.map((r, idx) =>
+              allRows.map((r) =>
                 h_flex()
                   .id(`chats-prov-${r.id}`)
                   .w_full()
-                  .px(12)
-                  .py(8)
+                  .px(8)
+                  .py(4)
+                  .rounded(RADIUS.md)
                   .gap(10)
                   .items_start()
-                  .when(idx > 0, (el) => el.border_t_1().border_color(K.alpha(t.border, "80")))
                   .when(Boolean(r.onClick), (el) =>
                     el
                       .cursor_pointer()
@@ -920,9 +712,6 @@ export function inspector(view, t, font, K, message, thread, live) {
                         .text_color(r.onClick ? t.accent : t.foreground)
                         .child(String(r.value)),
                     ),
-                  )
-                  .when(Boolean(r.onClick), (el) =>
-                    el.child(svg(`${K.MOD}/icons/external-link.svg`).size(11).mt(2).flex_none().text_color(t.accent)),
                   ),
               ),
             ),
@@ -931,14 +720,9 @@ export function inspector(view, t, font, K, message, thread, live) {
           el.child(
             v_flex()
               .w_full()
-              .px(12)
-              .py(10)
+              .px(8)
               .gap(6)
-              .rounded(RADIUS.lg)
-              .bg(t.surface)
-              .border_1()
-              .border_color(K.alpha(t.foreground, "14"))
-              .child(groupLabel(t, "RAW MESSAGE"))
+              .child(groupLabel(t, "As sent"))
               .child(
                 div()
                   .w_full()
@@ -950,42 +734,5 @@ export function inspector(view, t, font, K, message, thread, live) {
               ),
           ),
         ),
-    );
-}
-
-/** Cohesive hairline-separated footer bar: contextual keycaps left, optional muted status note right. */
-export function footer(t, font, K, hints, note = null) {
-  return h_flex()
-    .id("chats-footer")
-    .flex_none()
-    .w_full()
-    .h(30)
-    .px(12)
-    .gap(10)
-    .items_center()
-    .overflow_hidden()
-    .bg(t.chrome)
-    .border_t_1()
-    .border_color(t.border)
-    .children(
-      hints.map(([key, label]) =>
-        h_flex()
-          .flex_none()
-          .gap(4)
-          .items_center()
-          .child(K.keycap(key, t, font))
-          .child(div().text_size(TEXT.label).text_color(t.dim).child(label)),
-      ),
-    )
-    .child(div().flex_1().min_w(4))
-    .when(Boolean(note), (el) =>
-      el.child(
-        div()
-          .min_w(0)
-          .truncate()
-          .text_size(TEXT.label)
-          .text_color(t.dim)
-          .child(note),
-      ),
     );
 }

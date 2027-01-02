@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "model.js"), "utf8")
 const exportsObj = {};
 const fn = new Function(
   "exports",
-  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, formatBytes, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, FILTERS, defaultScope, otherScope, nextFilter, boundaryLabel, remoteRow, localRows, rowMatchesFilter, groupByActor, computerSections, flattenSections, wakeLabel, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, programDisplayLabel, transportChipLabel, threadHeaderMeta });`,
+  `${src}\nObject.assign(exports, { addressOfParticipant, pidOfParticipant, normalizeProgram, isExternalBot, botIconFor, probePidFromHcInfo, participantMatchesLive, pairIdFor, parseIndex, parseThread, extractInlineImages, windowMessages, dayBounds, formatDayFast, peersForAgent, chatSummaryForAgent, parseChatLink, harnessGlyph, chordHeld, isRemoteThread, isRemoteThreadId, buildPeer, formatSlugLabel, extractWorkerSlugFromPreview, extractWorktreeName, resolvePeerDisplayName, partitionPeers, peerRelation, projectIdentity, peerSections, flattenPeerSections, liveFingerprint, defaultPeerLanding, SCOPES, SCOPE_TERMINAL, SCOPE_COMPUTER, defaultScope, otherScope, remoteRow, localRows, groupByActor, computerSections, flattenSections, parseRemoteThread, threadJumpAddress, mentionBlocks, rawEventFile, provenanceRows, BURST_WINDOW_MS, LONG_MSG_CHARS, LONG_MSG_LINES, parseStructuredMessage, parseMessageBlocks, cleanPreview, isSameSenderBurst, annotateMessageBursts, clipLongMessage, formatRelativeTime, threadHeaderMeta });`,
 );
 fn(exportsObj);
 
@@ -30,7 +30,6 @@ const {
   peersForAgent,
   chatSummaryForAgent,
   parseChatLink,
-  formatBytes,
   harnessGlyph,
   chordHeld,
 } = exportsObj;
@@ -152,7 +151,6 @@ assert.deepEqual(parseChatLink({ kind: "file", path: "/Users/me/.local/state/her
 assert.equal(parseChatLink({ kind: "url", url: "https://example.com" }), null);
 
 // 5. helpers, inline images, dayBounds, windowing
-assert.equal(formatBytes(2048), "2 KB");
 assert.equal(harnessGlyph("pi").text, "π");
 assert.deepEqual(harnessGlyph("grokbot"), { text: "G", tone: "ansi6" });
 assert.deepEqual(harnessGlyph("grokbot:hal"), { text: "HA", tone: "ansi6" });
@@ -354,17 +352,11 @@ assert.equal(focusCalls, 1);
   assert.deepEqual(peersForAgent(idx, "t10", live, {}).map((p) => p.threadId).sort(), ["relaybot--t10@100", "t10@100--t11@110"]);
   assert.ok(peersForAgent(idx, "t11", live, {}).every((p) => !p.threadId.startsWith("tt-")));
 
-  // Scope and filter cycling.
+  // Scope.
   assert.equal(U.defaultScope(true, 2), U.SCOPE_TERMINAL);
   assert.equal(U.defaultScope(true, 0), U.SCOPE_COMPUTER);
   assert.equal(U.defaultScope(false, 3), U.SCOPE_COMPUTER);
   assert.equal(U.otherScope(U.SCOPE_COMPUTER), U.SCOPE_TERMINAL);
-  assert.deepEqual(U.FILTERS.map((f) => f.label), ["All", "External", "Local", "Woke me"]);
-  assert.equal(U.nextFilter("all"), "external");
-  assert.equal(U.nextFilter("woke"), "all");
-  assert.equal(U.nextFilter("all", -1), "woke");
-  assert.equal(U.boundaryLabel("ext->local"), "ext→local");
-  assert.equal(U.boundaryLabel("local<->local"), "local↔local");
 
   // Sections: channels, remote grouped by actor (TalkTo DM and bot thread alike), local only while live.
   const all = U.computerSections(idx, live, {}, { now });
@@ -378,15 +370,10 @@ assert.equal(focusCalls, 1);
   assert.equal(all.remote[1].rows[0].boundary, "ext->local");
   assert.deepEqual(all.local.map((r) => r.threadId), ["t10@100--t11@110"]); // both sides of the other pair exited
   assert.equal(all.local[0].title, "Alpha ↔ Beta");
-  assert.deepEqual(all.counts, { all: 4, external: 3, local: 1, woke: 1 });
   assert.equal(U.computerSections(idx, live, {}, { now, focusAddress: "t11" }).local[0].title, "Beta ↔ Alpha");
   assert.deepEqual(U.flattenSections(all, false).map((r) => r.kind), ["channel", "dm", "local"].slice(0, 2).concat(["local"]));
   assert.equal(U.flattenSections(all, false).length, 3); // LOCAL closed: only the bot thread counted as remote
   assert.equal(U.flattenSections(all, true).length, 4);
-  const woke = U.computerSections(idx, live, {}, { now, filter: "woke" });
-  assert.equal(U.flattenSections(woke, true).length, 1);
-  const onlyLocal = U.computerSections(idx, live, {}, { now, filter: "local" });
-  assert.equal(U.flattenSections(onlyLocal, false).length, 1); // the Local filter opens LOCAL
   assert.equal(U.computerSections(idx, live, { "tt-5f0c1a2b-ch-c1": now }, { now }).channels[0].unread, false);
   assert.equal(all.channels[0].unread, true);
 
@@ -406,14 +393,13 @@ assert.equal(focusCalls, 1);
   assert.equal(msgs[0].text, "first line in full @Local-One.");
   assert.equal(msgs[0].partial, undefined);
   assert.equal(msgs[0].wakes.length, 1);
-  assert.equal(msgs[0].wakes[0].label, "woke t10 · Alpha");
+  assert.equal(msgs[0].wakes[0].name, "Alpha");
   assert.equal(msgs[0].confirms[0].name, "Local-One");
   assert.equal(msgs[1].outbound, true);
   assert.deepEqual(msgs[1].via, { address: "t11", name: "Beta" });
   assert.equal(U.threadJumpAddress(idx.threads["tt-5f0c1a2b-dm-c2"], msgs), "t11");
   assert.equal(U.threadJumpAddress(idx.threads["tt-5f0c1a2b-ch-c1"], []), "t10");
   assert.deepEqual(U.parseRemoteThread(""), []);
-  assert.equal(U.wakeLabel({ address: "t10", name: "t10" }), "woke t10");
 
   // Mentions: only lines holding one are split; trailing punctuation stays glued; self is marked.
   const blocks = U.mentionBlocks("plain line\nhey @Local-One, see @Quill.\nlast", ["Local-One"]);
@@ -429,7 +415,6 @@ assert.equal(focusCalls, 1);
   const prov = U.provenanceRows(msgs[0], idx.threads["tt-5f0c1a2b-dm-c2"], idx);
   const get = (rows, label) => rows.find((r) => r.label === label);
   assert.equal(get(prov, "transport").value, "talkto");
-  assert.equal(get(prov, "boundary").value, "ext→local");
   assert.equal(get(prov, "server").value, `podA · ${SRV}`);
   assert.equal(get(prov, "sequence").value, "7");
   assert.equal(get(prov, "woke terminal").terminal, "t10");
@@ -438,10 +423,8 @@ assert.equal(focusCalls, 1);
   assert.equal(get(U.provenanceRows(msgs[1], idx.threads["tt-5f0c1a2b-dm-c2"], idx), "via terminal").terminal, "t11");
   const localProv = U.provenanceRows({ id: "abc", from: "t10@100", to: "t11@110", fromName: "Alpha", fromAddress: "t10", toAddress: "t11", kind: "message" }, idx.threads["t10@100--t11@110"], idx);
   assert.equal(get(localProv, "transport").value, "hc");
-  assert.equal(get(localProv, "boundary").value, "local↔local");
   assert.equal(get(localProv, "event").value, "hc:abc");
   const botProv = U.provenanceRows({ id: "x", from: "relaybot", to: "t10@100", kind: "message" }, idx.threads["relaybot--t10@100"], idx);
-  assert.equal(get(botProv, "boundary").value, "ext→local");
   assert.equal(get(botProv, "transport").value, "hc");
   assert.equal(get(botProv, "project"), undefined);
   const projProv = U.provenanceRows(
@@ -626,16 +609,11 @@ assert.equal(focusCalls, 1);
   assert.ok(clippedChars.preview.length <= 365);
   assert.ok(clippedChars.hiddenChars > 100);
 
-  // Relative timestamps & transport chips.
+  // Relative timestamps.
   assert.equal(U.formatRelativeTime(baseTs - 20_000, baseTs), "now");
   assert.equal(U.formatRelativeTime(baseTs - 4 * 60_000, baseTs), "4m");
   assert.equal(U.formatRelativeTime(baseTs - 2 * 3_600_000, baseTs), "2h");
   assert.equal(U.formatRelativeTime(baseTs - 86_400_000, baseTs), "Yesterday");
-  assert.equal(U.programDisplayLabel("pi"), "Pi");
-  assert.equal(U.programDisplayLabel("grokbot"), "Bot");
-  assert.equal(U.transportChipLabel({ transport: "talkto" }), "TalkTo");
-  assert.equal(U.transportChipLabel({ transport: "grokbot-webhook", external: true }), "Bot");
-  assert.equal(U.transportChipLabel({ transport: "hc", peer: { peerProgram: "claude" } }), "Claude");
 
   // Unified thread header view-model: jump only when target terminal is live right now (never for bots or closed workers).
   const liveTerms = new Map([
@@ -649,9 +627,6 @@ assert.equal(focusCalls, 1);
     peer: { peerName: "Grok Bot", peerAddress: "grokbot", external: true, exited: false },
     live: liveTerms,
   });
-  assert.equal(botHdr.subtitle, "local→ext · Bot");
-  assert.equal(botHdr.readOnly, true);
-  assert.equal(botHdr.readOnlyNote, "Read-only · passive capture");
   assert.equal(botHdr.jumpAddress, null);
   assert.equal(botHdr.canPeek, false);
 
@@ -661,12 +636,11 @@ assert.equal(focusCalls, 1);
     peer: { peerName: "Chat UI Polish", peerAddress: "t2x0", external: false, exited: true },
     live: liveTerms,
   });
-  assert.equal(closedHdr.subtitle, "local↔local · Closed");
-  assert.equal(closedHdr.readOnly, true);
-  assert.equal(closedHdr.readOnlyNote, "Read-only · closed session");
   assert.equal(closedHdr.jumpAddress, null);
   assert.equal(closedHdr.canPeek, false);
-  assert.equal(closedHdr.pairTitle.rightAddress, "t2x0");
+  assert.equal(closedHdr.title, "Chat UI Polish"); // beside its agent, only the other side is named
+  assert.equal(botHdr.title, "Grok Bot");
+  assert.equal(U.threadHeaderMeta({ mode: "local", me: { name: "Lead" }, peer: { peerName: "Reviewer", peerAddress: "t14" } }).title, "Lead ↔ Reviewer");
 
   const livePeerHdr = U.threadHeaderMeta({
     mode: "peers",
@@ -693,12 +667,10 @@ assert.equal(focusCalls, 1);
     jump: { address: "t204", live: true },
   });
   assert.equal(chanHdr.title, "#General");
-  assert.equal(chanHdr.subtitle, "podA · 4 seen · ext→local");
   assert.equal(chanHdr.jumpAddress, "t204");
-  assert.equal(chanHdr.readOnly, true);
 
   // Self-contained SVG icon checks for new icons.
-  for (const icon of ["info.svg", "terminal.svg", "chevron-up.svg"]) {
+  for (const icon of ["info.svg", "terminal.svg"]) {
     assert.equal(fs.existsSync(path.join(__dirname, "icons", icon)), true);
   }
 }
@@ -849,21 +821,21 @@ assert.equal(focusCalls, 1);
   // Newest first within a section; a closed worker is Closed even while its terminal still carries project labels.
   const mixed = sectionsFor("lead", ["lead2", "w1", "gone", "grokbot", "reused", "w2", "chief", "missing"]);
   assert.deepEqual(shape(mixed), [
-    ["WORKERS", ["w1", "w2"]],
-    ["OTHER PROJECTS", ["lead2", "grokbot", "chief"]],
-    ["CLOSED", ["gone", "reused", "missing"]],
+    ["Workers", ["w1", "w2"]],
+    ["Other projects", ["lead2", "grokbot", "chief"]],
+    ["Closed", ["gone", "reused", "missing"]],
   ]);
 
   // Empty sections are left out.
-  assert.deepEqual(shape(sectionsFor("lead", ["w1"])), [["WORKERS", ["w1"]]]);
-  assert.deepEqual(shape(sectionsFor("lead", ["lead2"])), [["OTHER PROJECTS", ["lead2"]]]);
-  assert.deepEqual(shape(sectionsFor("lead", ["gone"])), [["CLOSED", ["gone"]]]);
+  assert.deepEqual(shape(sectionsFor("lead", ["w1"])), [["Workers", ["w1"]]]);
+  assert.deepEqual(shape(sectionsFor("lead", ["lead2"])), [["Other projects", ["lead2"]]]);
+  assert.deepEqual(shape(sectionsFor("lead", ["gone"])), [["Closed", ["gone"]]]);
   assert.deepEqual(U.peerSections([]), []);
   // From a worker, its Lead is not a worker and not another project.
-  assert.deepEqual(shape(sectionsFor("w1", ["lead", "w2", "w3"])), [["THIS PROJECT", ["lead", "w2"]], ["OTHER PROJECTS", ["w3"]]]);
+  assert.deepEqual(shape(sectionsFor("w1", ["lead", "w2", "w3"])), [["This project", ["lead", "w2"]], ["Other projects", ["w3"]]]);
   // No project of its own and no workers: one plain list that does not fold.
   const plain = sectionsFor("loose", ["lead", "chief"]);
-  assert.deepEqual(shape(plain), [["ACTIVE", ["lead", "chief"]]]);
+  assert.deepEqual(shape(plain), [["Active", ["lead", "chief"]]]);
   assert.equal(U.flattenPeerSections(plain, new Set(["active"])).length, 2);
 
   // j/k walk what is drawn: across sections, past folded ones.
@@ -917,8 +889,8 @@ assert.equal(focusCalls, 1);
   const print = (over) => U.liveFingerprint(new Map([["w1", { ...live.get("w1"), ...over }]]));
   for (const over of [{ parent: "x" }, { project: "x" }, { role: "lead" }]) assert.notEqual(print(over), print({}));
 
-  // My Computer keeps its own sections and filters.
-  const comp = U.computerSections(indexFor("lead", ["w1", "lead2"]), live, {}, { filter: "local", focusAddress: "lead" });
+  // My Computer keeps its own sections.
+  const comp = U.computerSections(indexFor("lead", ["w1", "lead2"]), live, {}, { focusAddress: "lead" });
   assert.deepEqual(comp.local.map((r) => r.peer.peerAddress), ["w1", "lead2"]);
 }
 

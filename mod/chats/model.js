@@ -603,11 +603,11 @@ export function peerSections(peers, liveMe = null) {
   const others = active.filter((p) => !mine.includes(p));
   const split = mine.length > 0 || Boolean(liveMe?.project);
   return [
-    { id: "mine", label: mine.every((p) => p.relation === RELATION_WORKER) ? "WORKERS" : "THIS PROJECT", foldable: true, peers: mine },
+    { id: "mine", label: mine.every((p) => p.relation === RELATION_WORKER) ? "Workers" : "This project", foldable: true, peers: mine },
     split
-      ? { id: "others", label: "OTHER PROJECTS", foldable: true, peers: others }
-      : { id: "active", label: "ACTIVE", foldable: false, peers: others },
-    { id: "closed", label: "CLOSED", foldable: true, peers: exited },
+      ? { id: "others", label: "Other projects", foldable: true, peers: others }
+      : { id: "active", label: "Active", foldable: false, peers: others },
+    { id: "closed", label: "Closed", foldable: true, peers: exited },
   ].filter((s) => s.peers.length > 0);
 }
 
@@ -747,13 +747,6 @@ export function formatDay(ts, now = Date.now()) {
   return formatDayFast(ts, dayBounds(now));
 }
 
-export function formatBytes(n) {
-  if (!Number.isFinite(n) || n < 0) return "";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export function harnessGlyph(programKey) {
   const k = String(programKey || "").toLowerCase();
   if (k === "grokbot") return { text: "G", tone: "ansi6" };
@@ -791,12 +784,6 @@ export const SCOPES = [
   { id: SCOPE_TERMINAL, label: "This agent" },
   { id: SCOPE_COMPUTER, label: "My Computer" },
 ];
-export const FILTERS = [
-  { id: "all", label: "All" },
-  { id: "external", label: "External" },
-  { id: "local", label: "Local" },
-  { id: "woke", label: "Woke me" },
-];
 /** Bot threads whose bridge terminal is gone stay listed this long, and at most this many per bot. */
 const BOT_RECENT_MS = 14 * 86_400_000;
 const BOT_STALE_KEEP = 3;
@@ -808,16 +795,6 @@ export function defaultScope(hasFocusedAgent, peerCount) {
 
 export function otherScope(scope) {
   return scope === SCOPE_COMPUTER ? SCOPE_TERMINAL : SCOPE_COMPUTER;
-}
-
-export function nextFilter(filter, delta = 1) {
-  const at = Math.max(0, FILTERS.findIndex((f) => f.id === filter));
-  return FILTERS[(at + delta + FILTERS.length) % FILTERS.length].id;
-}
-
-/** "ext->local" -> "ext→local", "local<->local" -> "local↔local". */
-export function boundaryLabel(boundary) {
-  return String(boundary || "").replace("<->", "↔").replace("->", "→");
 }
 
 const shortId = (id) => {
@@ -921,17 +898,6 @@ export function localRows(index, liveMap = new Map(), seenMap = {}, { focusAddre
   return rows;
 }
 
-const FILTER_TESTS = {
-  all: () => true,
-  external: (r) => r.external,
-  local: (r) => !r.external,
-  woke: (r) => Boolean(r.wake),
-};
-
-export function rowMatchesFilter(row, filter) {
-  return (FILTER_TESTS[filter] || FILTER_TESTS.all)(row);
-}
-
 /** Remote DMs and bot threads grouped by the remote actor, discovered by name, newest first. */
 export function groupByActor(rows) {
   const groups = new Map();
@@ -954,10 +920,9 @@ export function groupByActor(rows) {
 }
 
 /**
- * The "My Computer" list: CHANNELS, REMOTE (DMs and bot threads grouped by actor) and LOCAL,
- * after the filter. `counts` are per filter, before filtering, for the filter bar.
+ * The "My Computer" list: channels, remote (DMs and bot threads grouped by actor) and local pairs.
  */
-export function computerSections(index, liveMap = new Map(), seenMap = {}, { filter = "all", focusAddress = null, now = Date.now() } = {}) {
+export function computerSections(index, liveMap = new Map(), seenMap = {}, { focusAddress = null, now = Date.now() } = {}) {
   const remote = (index?.remoteThreads || []).map((t) => remoteRow(t, seenMap));
   // A bot gets a new thread for every bridge session: keep the live ones and only the newest few dead ones.
   const staleSeen = new Map();
@@ -968,18 +933,12 @@ export function computerSections(index, liveMap = new Map(), seenMap = {}, { fil
     staleSeen.set(key, n);
     return n <= BOT_STALE_KEEP;
   });
-  const all = [...remote, ...local];
-  const counts = {};
-  for (const f of FILTERS) counts[f.id] = all.filter((r) => rowMatchesFilter(r, f.id)).length;
-  const keep = (r) => rowMatchesFilter(r, filter);
-  const localPairs = local.filter((r) => !r.external && keep(r));
+  const localPairs = local.filter((r) => !r.external);
   // Always sort newest-first by lastAt so recent chats never sink below older live pairs.
   localPairs.sort((x, y) => y.lastAt - x.lastAt);
   return {
-    filter,
-    counts,
-    channels: remote.filter((r) => r.kind === "channel" && keep(r)),
-    remote: groupByActor([...remote.filter((r) => r.kind === "dm"), ...local.filter((r) => r.external)].filter(keep)),
+    channels: remote.filter((r) => r.kind === "channel"),
+    remote: groupByActor([...remote.filter((r) => r.kind === "dm"), ...local.filter((r) => r.external)]),
     local: localPairs,
   };
 }
@@ -990,7 +949,7 @@ export function flattenSections(sections, localOpen = false) {
   return [
     ...sections.channels,
     ...sections.remote.flatMap((g) => g.rows),
-    ...(localOpen || sections.filter === "local" ? sections.local : []),
+    ...(localOpen ? sections.local : []),
   ];
 }
 
@@ -1008,12 +967,6 @@ export function threadElements({ threads = {}, ids = [], openId = null, here = [
     elements.push({ key: `thread:${id}`, role: "thread", label: id, value: id === openId, detail: sides.map((a) => (live.has(a) ? a : `${a} (gone)`)).join(" ↔ ") });
   }
   return { elements, outside, openOutside };
-}
-
-export function wakeLabel(wake) {
-  const where = wake?.address || addressOfParticipant(wake?.by) || "a terminal";
-  const name = wake?.name && wake.name !== where ? ` · ${wake.name}` : "";
-  return `woke ${where}${name}`;
 }
 
 /**
@@ -1055,7 +1008,7 @@ export function parseRemoteEntries(entries) {
     const target = byId.get(r.receipt?.of);
     if (!target) continue;
     if (r.kind === "wake") {
-      const base = {
+      const wake = {
         id: r.id,
         at: Number(r.observedAt) || Number(r.ts) || 0,
         by: r.receipt?.by || null,
@@ -1063,7 +1016,6 @@ export function parseRemoteEntries(entries) {
         name: r.receipt?.byName || r.local?.name || null,
         result: r.receipt?.result || null,
       };
-      const wake = { ...base, label: wakeLabel(base) };
       if (!target.wakes.some((w) => w.id === wake.id)) target.wakes.push(wake);
     } else {
       target.confirms.push({ id: r.id, at: Number(r.ts) || 0, by: r.receipt?.by || null, name: r.receipt?.byName || r.fromName || null });
@@ -1144,17 +1096,16 @@ export function provenanceRows(message, thread, index = null) {
         : joinDot(thread?.selfName || message.toName, message.to || thread?.selfId);
     return [
       { label: "transport", value: message.transport || "talkto" },
-      { label: "boundary", value: boundaryLabel(message.boundary) },
       { label: "server", value: joinDot(thread?.serverName, message.serverId || thread?.serverId) },
       { label: "conversation", value: joinDot(channel ? "channel" : "dm", thread?.conversationName, message.conversationId || thread?.conversationId) },
-      { label: "sequence", value: message.sequence === null || message.sequence === undefined ? "—" : String(message.sequence) },
-      { label: "messageId", value: message.messageId || "—" },
+      ...(message.sequence === null || message.sequence === undefined ? [] : [{ label: "sequence", value: String(message.sequence) }]),
+      ...(message.messageId ? [{ label: "message", value: message.messageId }] : []),
       { label: "from", value: joinDot(message.fromName, message.fromAgentType, message.from) || "—" },
       { label: "to", value: to || "—" },
       ...(message.via ? [{ label: "via terminal", value: joinDot(message.via.address, message.via.name), terminal: message.via.address }] : []),
       ...(message.wakes?.length
         ? message.wakes.map((w) => ({ label: "woke terminal", value: joinDot(w.address, w.name, w.by, formatClock(w.at)), terminal: w.address }))
-        : [{ label: "woke terminal", value: message.outbound ? "—" : (message.partial ? "none (held summary)" : "none recorded") }]),
+        : []),
       ...(message.confirms?.length ? [{ label: "confirmed by", value: message.confirms.map((c) => c.name || c.by).join(", ") }] : []),
       ...(message.isUrgent ? [{ label: "priority", value: "urgent" }] : []),
       ...(message.partial ? [{ label: "body", value: "first line only (held channel summary)" }] : []),
@@ -1167,9 +1118,7 @@ export function provenanceRows(message, thread, index = null) {
   const meta = message.meta && typeof message.meta === "object" ? message.meta : {};
   return [
     { label: "transport", value: transport },
-    { label: "boundary", value: boundaryLabel(fromBot ? "ext->local" : toBot ? "local->ext" : "local<->local") },
     { label: "conversation", value: joinDot("local", thread?.id) },
-    { label: "kind", value: message.kind || "message" },
     { label: "from", value: joinDot(message.fromName, message.fromProgram, message.from) || "—", terminal: fromBot ? null : (message.fromAddress || null) },
     { label: "to", value: joinDot(message.toName, message.toProgram, message.to) || "—", terminal: toBot ? null : (message.toAddress || null) },
     ...(index?.agents?.[message.from]?.sessionId ? [{ label: "session", value: index.agents[message.from].sessionId }] : []),
@@ -1596,47 +1545,9 @@ export function formatRelativeTime(ts, now = Date.now()) {
   return formatDayFast(ts, bounds);
 }
 
-/** Human-readable harness label for list and header chips. */
-export function programDisplayLabel(programKey) {
-  const norm = normalizeProgram(programKey);
-  if (!norm) return null;
-  if (norm === "grokbot" || norm.startsWith("grokbot:")) return "Bot";
-  if (norm === "pi") return "Pi";
-  if (norm === "claude") return "Claude";
-  if (norm === "codex") return "Codex";
-  if (norm === "agy") return "Agy";
-  if (norm === "cursor") return "Cursor";
-  if (norm === "opencode") return "OpenCode";
-  if (norm === "human") return "Direct";
-  return norm.slice(0, 1).toUpperCase() + norm.slice(1);
-}
-
-/** Subtle transport/actor chip label for a My Computer list row (`TalkTo`, `Bot`, `Pi`, etc.). */
-export function transportChipLabel(row) {
-  if (!row) return null;
-  if (row.transport === "talkto") return "TalkTo";
-  if (row.transport === "grokbot-webhook" || row.external) return "Bot";
-  return programDisplayLabel(row.peer?.peerProgram || row.me?.programKey) || "hc";
-}
-
-/** Unified header view-model for any open thread (remote channel/DM, local/bot pair, or terminal peer). */
-export function threadHeaderMeta({ mode, row = null, thread = null, me = null, peer = null, jump = null, live = null }) {
-  if (mode === "remote" && row) {
-    const channel = row.kind === "channel";
-    const metaParts = channel
-      ? [thread?.serverName, row.memberCount ? `${row.memberCount} seen` : null, boundaryLabel(row.boundary)]
-      : [boundaryLabel(row.boundary), row.agentType || "TalkTo", thread?.serverName];
-    return {
-      title: row.title,
-      pairTitle: null,
-      subtitle: metaParts.filter(Boolean).join(" · "),
-      readOnly: true,
-      readOnlyNote: "Read-only · passive capture",
-      jumpAddress: jump?.live ? jump.address : null,
-      canPeek: false,
-      canBack: true,
-    };
-  }
+/** Header view-model for any open thread. `peers` is opened beside its agent, so it names only the other side. */
+export function threadHeaderMeta({ mode, row = null, me = null, peer = null, jump = null, live = null }) {
+  if (mode === "remote" && row) return { title: row.title, jumpAddress: jump?.live ? jump.address : null, canPeek: false };
   const activePeer = peer || row?.peer || null;
   const activeMe = me || row?.me || null;
   const external = Boolean(activePeer?.external || row?.external);
@@ -1649,23 +1560,12 @@ export function threadHeaderMeta({ mode, row = null, thread = null, me = null, p
     activePeer.peerAddress !== "human" &&
     (!live || live.has(activePeer.peerAddress)),
   );
-  const boundary = row?.boundary || (external ? "local→ext" : "local↔local");
-  const kindLabel = activePeer?.peerAddress === "human" ? "Direct" : external ? "Bot" : closed ? "Closed" : "Local hc";
-  const subtitle = [boundaryLabel(boundary), kindLabel].filter(Boolean).join(" · ");
   // Only expose jump/peek when the target peer terminal is actually live right now (never for closed workers or bots).
   const jumpAddress = peerLiveNow ? activePeer.peerAddress : null;
-  const peerAddressTag =
-    !external && activePeer?.peerAddress && activePeer.peerAddress !== "human" && activePeer.peerAddress !== activePeer.peerName
-      ? activePeer.peerAddress
-      : null;
+  const pair = mode === "local" && !external && activeMe?.name;
   return {
-    title: activePeer ? `${activeMe?.name || ""} ⇄ ${activePeer.peerName}`.trim() : (row?.title || "Chat"),
-    pairTitle: activeMe && activePeer ? { left: activeMe.name, right: activePeer.peerName, rightAddress: peerAddressTag } : null,
-    subtitle,
-    readOnly: external || closed,
-    readOnlyNote: external ? "Read-only · passive capture" : closed ? "Read-only · closed session" : null,
+    title: !activePeer ? (row?.title || "Chat") : pair ? `${activeMe.name} ↔ ${activePeer.peerName}` : activePeer.peerName,
     jumpAddress,
     canPeek: peerLiveNow,
-    canBack: true,
   };
 }
