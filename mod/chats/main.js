@@ -85,6 +85,8 @@ const IMAGE_CACHE = "cache/chats";
 const MAX_CACHED_THREADS = 30;
 const MAX_CACHED_IMAGES = 64;
 const READ_LIMIT = 1024 * 1024; // readTextFile's cap
+/** Whether readTextFile's text is at its cap, so it may be cut short. */
+const atReadLimit = (raw) => typeof raw === "string" && raw.length >= READ_LIMIT / 4 && utf8ByteLength(raw) >= READ_LIMIT;
 const sh = (script, args = []) => exec("sh", ["-c", script, "sh", ...args]);
 
 function alpha(hex, a) {
@@ -614,7 +616,7 @@ export default class Chats extends View {
         raw = undefined; // over 1 MiB
       }
       // A file at the 1 MiB read limit may come back cut short: follow it by byte offset instead.
-      if (raw !== undefined && !(typeof raw === "string" && raw.length >= READ_LIMIT / 4 && utf8ByteLength(raw) >= READ_LIMIT)) {
+      if (raw !== undefined && !atReadLimit(raw)) {
         return nextThreadEntry(prev, raw, opts);
       }
       prev = null;
@@ -757,8 +759,10 @@ export default class Chats extends View {
   async readIndexText() {
     const file = `${this.storeDir}/index.json`;
     try {
-      return await readTextFile(file);
-    } catch { /* over readTextFile's 1 MiB limit: exec takes up to 8 MiB */ }
+      const raw = await readTextFile(file);
+      if (!atReadLimit(raw)) return raw;
+    } catch { /* over the limit, like a cut-short read: fall through */ }
+    // exec takes up to 8 MiB.
     try {
       const res = await exec("cat", [file]);
       return res.code === 0 ? res.stdout : undefined;

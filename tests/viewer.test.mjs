@@ -40,6 +40,15 @@ test("an index past readTextFile's 1 MiB limit is still read", async () => {
   assert.deepEqual(threadIds(v), ["t1--t2", "t1--t3"]);
 });
 
+test("an index readTextFile cuts short at 1 MiB is read in full instead", async () => {
+  const v = view();
+  const full = JSON.stringify({ ...JSON.parse(INDEX), pad: "é".repeat(600 * 1024) });
+  host.read = async () => Buffer.from(full).subarray(0, 1024 * 1024).toString();
+  host.exec = async (cmd) => (cmd === "cat" ? { code: 0, stdout: full, stderr: "" } : { code: 1, stdout: "", stderr: "" });
+  await v.reloadIndex(cx);
+  assert.deepEqual(threadIds(v), ["t1--t2", "t1--t3"]);
+});
+
 test("an index that can't be read for a moment leaves the chats on screen, and a deleted one clears them", async () => {
   const v = view();
   host.read = async () => INDEX;
