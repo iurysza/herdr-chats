@@ -1582,7 +1582,7 @@ export default class Chats extends View {
       const parsed = mv ? mv.parsed : null;
       const bodyText = mv ? mv.bodyText : (m.text || "");
       const headerStrip = parsed ? U.structuredHeaderStrip(t, font, KIT, parsed, senderName) : null;
-      const expandKey = `${peer.threadId || "local"}:${m.id || i}:${i}`;
+      const expandKey = `${peer.threadId || "local"}:${m.id || i}`;
       if (mv && mv.clip.truncated) expandKeys.set(m.id, expandKey);
 
       // Top-aligned 24px avatar on the first message of each sender burst; clean blank gutter on continuations.

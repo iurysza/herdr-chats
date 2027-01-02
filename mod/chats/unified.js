@@ -680,7 +680,7 @@ export function remoteStream(view, t, font, K, thread, messages, live) {
     const parsed = mv.parsed;
     const bodyText = mv.bodyText;
     const headerStrip = structuredHeaderStrip(t, font, K, parsed, name);
-    const expandKey = `${thread?.id || "remote"}:${m.id || i}:${i}`;
+    const expandKey = `${thread?.id || "remote"}:${m.id || i}`;
     if (mv.clip.truncated) expandKeys.set(m.id, expandKey);
     const via = m.via
       ? [`via ${m.via.address}`, m.via.name, m.sequence !== null && m.sequence !== undefined ? `seq ${m.sequence}` : null].filter(Boolean).join(" · ")
